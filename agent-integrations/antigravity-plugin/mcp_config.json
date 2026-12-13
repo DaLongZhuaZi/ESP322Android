@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "espbridge": {
+      "command": "espbridge",
+      "args": [
+        "mcp",
+        "--via",
+        "auto"
+      ]
+    }
+  }
+}

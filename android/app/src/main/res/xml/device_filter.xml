@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    硬性规范：Android 解析 device_filter.xml 仅支持十进制整数，严禁填写 0x 十六进制。
+    对应规格书第 6.1 节十进制 VID/PID 对照表。
+-->
+<resources>
+    <!-- Silicon Labs CP210x: VID=0x10C4 (4292) -->
+    <usb-device vendor-id="4292" product-id="60000" /> <!-- 0xEA60 CP2102/CP2104 -->
+    <usb-device vendor-id="4292" product-id="60016" /> <!-- 0xEA70 CP2105 -->
+    <usb-device vendor-id="4292" product-id="60017" /> <!-- 0xEA71 CP2108 -->
+
+    <!-- WCH 沁恒 CH34x / CH9102 / CH343: VID=0x1A86 (6790) -->
+    <usb-device vendor-id="6790" product-id="29987" /> <!-- 0x7523 CH340/CH341 -->
+    <usb-device vendor-id="6790" product-id="21795" /> <!-- 0x5523 CH341 -->
+    <usb-device vendor-id="6790" product-id="21972" /> <!-- 0x55D4 CH9102 -->
+    <usb-device vendor-id="6790" product-id="21971" /> <!-- 0x55D3 CH343 -->
+
+    <!-- FTDI FT232R / FT2232 / FT231X: VID=0x0403 (1027) -->
+    <usb-device vendor-id="1027" product-id="24577" /> <!-- 0x6001 FT232R -->
+    <usb-device vendor-id="1027" product-id="24592" /> <!-- 0x6010 FT2232 -->
+    <usb-device vendor-id="1027" product-id="24597" /> <!-- 0x6015 FT231X -->
+
+    <!-- Espressif 乐鑫原生 USB (S2 / S3 / C3 / C6 / H2): VID=0x303A (12346) -->
+    <usb-device vendor-id="12346" product-id="4097" /> <!-- 0x1001 USB-Serial/JTAG -->
+    <usb-device vendor-id="12346" product-id="2" />    <!-- 0x0002 ESP32-S2 ROM -->
+    <usb-device vendor-id="12346" product-id="9" />    <!-- 0x0009 ESP32-S3 ROM -->
+</resources>

@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-cli:
+    name: Build Cross-Platform espbridge CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: cli/go.sum
+      - name: Build 5 targets
+        working-directory: cli
+        run: |
+          mkdir -p ../dist
+          for target in "windows/amd64/.exe" "linux/amd64/" "linux/arm64/" "darwin/amd64/" "darwin/arm64/"; do
+            IFS="/" read -r goos goarch ext <<< "$target"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath -ldflags="-s -w" -o "../dist/espbridge-${goos}-${goarch}${ext}" ./cmd/espbridge
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-binaries
+          path: dist/espbridge-*
+
+  build-android:
+    name: Build Android APK & Embedded Tunnel Libs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon
+          mkdir -p ../dist
+          cp app/build/outputs/apk/debug/app-debug.apk ../dist/esp32-toolkit-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/esp32-toolkit-debug.apk
+
+  publish-release:
+    needs: [build-cli, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Prepare checksums
+        run: |
+          mkdir -p release-dist
+          cp artifacts/cli-binaries/* release-dist/
+          cp artifacts/android-apk/* release-dist/
+          cd release-dist && sha256sum * > SHA256SUMS.txt
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-dist/*

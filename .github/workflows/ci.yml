@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  go-cli:
+    name: Go CLI (vet & unit tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: cli/go.sum
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run unit tests
+        run: go test -count=1 -race ./...
+
+  go-tunnel:
+    name: Go Embedded Tunnel Engine
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tunnel-go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: tunnel-go/go.sum
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run unit tests
+        run: go test -count=1 -race ./...
+
+  android:
+    name: Android Unit Tests & Debug Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Gradle tests and assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:protocol:test :core:terminal:test :core:usb:testDebugUnitTest :core:tunnel:testDebugUnitTest :core:bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --no-daemon
