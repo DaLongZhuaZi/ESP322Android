@@ -86,8 +86,8 @@ jobs:
           cp artifacts/cli-binaries/* release-dist/
           cp artifacts/android-apk/* release-dist/
           (cd release-dist && sha256sum * > SHA256SUMS.txt)
-          cat <<'EOF' > release-notes.md
-          ### 快速安装（桌面端 CLI / TUI / MCP）
+          python3 -c '
+          notes = """### 快速安装（桌面端 CLI / TUI / MCP）
 
           **Windows (PowerShell):**
           ```powershell
@@ -118,7 +118,10 @@ jobs:
           ```
 
           所有资产完整性请核对附件 `SHA256SUMS.txt`。
-          EOF
+          """
+          import textwrap
+          open("release-notes.md", "w", encoding="utf-8").write(textwrap.dedent(notes))
+          '
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -128,7 +131,6 @@ jobs:
 
   publish-npm:
     needs: [publish-release]
-    if: ${{ secrets.NPM_TOKEN != '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,11 +138,15 @@ jobs:
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
-      - name: Align version and publish npm thin wrapper
+      - name: Align version and publish npm thin wrapper (if NPM_TOKEN configured)
         working-directory: npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "未配置 NPM_TOKEN secret，跳过 npm 发布。"
+            exit 0
+          fi
           TAG="${GITHUB_REF_NAME#v}"
           node -e "
             const fs = require('fs');
