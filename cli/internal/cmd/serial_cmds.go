@@ -6,10 +6,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/esp32android/toolkit/cli/internal/checksum"
-	"github.com/esp32android/toolkit/cli/internal/exitcode"
-	"github.com/esp32android/toolkit/cli/internal/i18n"
-	"github.com/esp32android/toolkit/cli/internal/idf"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/checksum"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/exitcode"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/idf"
 	"github.com/spf13/cobra"
 )
 

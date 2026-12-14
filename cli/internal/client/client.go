@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/esp32android/toolkit/cli/internal/exitcode"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/exitcode"
 	"github.com/gorilla/websocket"
 )
 

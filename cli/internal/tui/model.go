@@ -12,11 +12,11 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/esp32android/toolkit/cli/internal/client"
-	"github.com/esp32android/toolkit/cli/internal/config"
-	"github.com/esp32android/toolkit/cli/internal/exitcode"
-	"github.com/esp32android/toolkit/cli/internal/i18n"
-	"github.com/esp32android/toolkit/cli/internal/transport"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/client"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/exitcode"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/transport"
 	"github.com/mattn/go-isatty"
 )
 

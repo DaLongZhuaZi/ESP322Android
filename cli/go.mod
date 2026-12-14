@@ -1,4 +1,4 @@
-module github.com/esp32android/toolkit/cli
+module github.com/DaLongZhuaZi/ESP322Android/cli
 
 go 1.24.2
 

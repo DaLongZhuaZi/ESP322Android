@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/esp32android/toolkit/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
 )
 
 const ServerVersion = "0.3.0-alpha"

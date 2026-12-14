@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/esp32android/toolkit/cli/internal/client"
-	"github.com/esp32android/toolkit/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/client"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
 )
 
 func TestTUIHeadlessStateTransitionsAndI18nHotToggle(t *testing.T) {

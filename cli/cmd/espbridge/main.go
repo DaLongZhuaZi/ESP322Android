@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/esp32android/toolkit/cli/internal/cmd"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/cmd"
 )
 
 func main() {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/esp32android/toolkit/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
 )
 
 type ResolvedEndpoint struct {

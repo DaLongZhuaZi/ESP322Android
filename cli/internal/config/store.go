@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/esp32android/toolkit/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
 )
 
 // NodeProfile 保存已配对的 Android 转接节点凭据与多通道端点。

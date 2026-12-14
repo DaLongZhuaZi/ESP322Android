@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/esp32android/toolkit/cli/internal/checksum"
-	"github.com/esp32android/toolkit/cli/internal/client"
-	"github.com/esp32android/toolkit/cli/internal/config"
-	"github.com/esp32android/toolkit/cli/internal/idf"
-	"github.com/esp32android/toolkit/cli/internal/transport"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/checksum"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/client"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/idf"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/transport"
 )
 
 // ToolAnnotations 描述 MCP 工具的行为提示，供 Agent 客户端决定自动放行或二次确认。

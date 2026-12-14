@@ -23,6 +23,14 @@ tunnel-go/*.jar
 dist/
 *.exe
 
+# Node / npm 薄壳分发缓存
+npm/vendor/
+npm/node_modules/
+
+# Android 正式签名密钥（禁止提交到代码库）
+*.jks
+*.keystore
+
 # 临时日志与测试产物
 *.log
 *.tmp

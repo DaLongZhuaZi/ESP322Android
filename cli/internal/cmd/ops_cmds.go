@@ -7,12 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/esp32android/toolkit/cli/internal/agent"
-	"github.com/esp32android/toolkit/cli/internal/config"
-	"github.com/esp32android/toolkit/cli/internal/exitcode"
-	"github.com/esp32android/toolkit/cli/internal/i18n"
-	"github.com/esp32android/toolkit/cli/internal/transport"
-	"github.com/esp32android/toolkit/cli/internal/updater"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/agent"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/exitcode"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/transport"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/updater"
 	"github.com/spf13/cobra"
 )
 

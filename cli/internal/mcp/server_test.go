@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/esp32android/toolkit/cli/internal/config"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
 )
 
 func TestMCPInitializeAndToolsList(t *testing.T) {

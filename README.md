@@ -52,11 +52,50 @@ ESP322Android/
 
 ---
 
-## 快速构建与安装
+## 快速安装与构建
 
-### Windows / Linux / macOS 一键构建
+### 1. 桌面端一键安装（免编译、自动校验 SHA-256）
+
+* **Windows (PowerShell)**：
+  ```powershell
+  irm https://raw.githubusercontent.com/DaLongZhuaZi/ESP322Android/main/scripts/install.ps1 | iex
+  ```
+* **Windows (Scoop)**：
+  ```powershell
+  scoop bucket add espbridge https://github.com/DaLongZhuaZi/ESP322Android
+  scoop install espbridge
+  ```
+* **Linux / macOS**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/DaLongZhuaZi/ESP322Android/main/scripts/install.sh | sh
+  ```
+* **AI Agent / MCP 零预装通道（npm / npx，需 Node.js >= 18）**：
+  ```json
+  {
+    "mcpServers": {
+      "espbridge": {
+        "command": "npx",
+        "args": ["-y", "@dalongzhuazi/espbridge", "mcp"]
+      }
+    }
+  }
+  ```
+* **Go 开发者源码安装**：
+  ```bash
+  go install github.com/DaLongZhuaZi/ESP322Android/cli/cmd/espbridge@latest
+  ```
+
+### 2. Android 端 APK 安装
+
+从 [GitHub Releases](https://github.com/DaLongZhuaZi/ESP322Android/releases) 下载对应版本的 APK 并安装：
+```bash
+adb install -r esp32-toolkit-release.apk   # 或未签名测试版 esp32-toolkit-debug.apk
+```
+> **CI 正式签名说明**：在仓库 `Settings -> Secrets and variables -> Actions` 中配置 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 后，发布流水线将自动启用 R8 混淆裁剪并产出正式签名 Release APK；配置 `NPM_TOKEN` 将同步自动发布 `@dalongzhuazi/espbridge`。
+
+### 3. 本地源码全量构建
 ```powershell
-# Windows (生成 5 平台 CLI + Android Debug APK + SHA256SUMS.txt 至 dist/)
+# Windows (生成 5 平台 CLI + Android APK + SHA256SUMS.txt 至 dist/)
 .\scripts\build_all.ps1
 ```
 ```bash
@@ -64,11 +103,6 @@ ESP322Android/
 ./scripts/build_all.sh
 # 或使用 Makefile
 make all
-```
-
-### 安装 Android 应用
-```bash
-adb install -r ./dist/esp32-toolkit-debug.apk
 ```
 
 ---

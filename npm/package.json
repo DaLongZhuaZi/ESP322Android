@@ -1,0 +1,37 @@
+{
+  "name": "@dalongzhuazi/espbridge",
+  "version": "0.3.0-alpha.0",
+  "description": "Cross-platform ESP32 hardware bridge CLI, TUI & 14-tool MCP Server via Android USB-OTG (C2C).",
+  "keywords": [
+    "esp32",
+    "esp-idf",
+    "mcp",
+    "ai-agent",
+    "android",
+    "usb-otg",
+    "serial",
+    "embedded"
+  ],
+  "homepage": "https://github.com/DaLongZhuaZi/ESP322Android",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DaLongZhuaZi/ESP322Android.git",
+    "directory": "npm"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "espbridge": "./bin/espbridge.js"
+  },
+  "scripts": {
+    "postinstall": "node ./scripts/install.js",
+    "test": "node --test ./test/install.test.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "README.md"
+  ]
+}

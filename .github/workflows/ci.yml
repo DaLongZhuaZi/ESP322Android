@@ -24,6 +24,20 @@ jobs:
       - name: Run unit tests
         run: go test -count=1 -race ./...
 
+  npm-wrapper:
+    name: npm Wrapper Package (Node test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run npm wrapper tests
+        run: npm test
+
   go-tunnel:
     name: Go Embedded Tunnel Engine
     runs-on: ubuntu-latest
@@ -40,6 +54,20 @@ jobs:
         run: go vet ./...
       - name: Run unit tests
         run: go test -count=1 -race ./...
+
+  npm-wrapper:
+    name: npm Wrapper Package (Node test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run npm wrapper tests
+        run: npm test
 
   android:
     name: Android Unit Tests & Debug Build

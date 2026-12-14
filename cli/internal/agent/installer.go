@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/esp32android/toolkit/cli/internal/mcp"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/mcp"
 )
 
 //go:embed templates/SKILL.md

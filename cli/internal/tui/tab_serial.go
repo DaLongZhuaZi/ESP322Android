@@ -12,9 +12,9 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/esp32android/toolkit/cli/internal/checksum"
-	"github.com/esp32android/toolkit/cli/internal/client"
-	"github.com/esp32android/toolkit/cli/internal/i18n"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/checksum"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/client"
+	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/i18n"
 )
 
 var serialCRCOptions = []string{"none", "crc16-modbus", "crc8", "xor", "sum8"}
