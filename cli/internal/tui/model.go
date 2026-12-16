@@ -185,19 +185,10 @@ func (m *AppModel) activeDeviceID() int {
 }
 
 func (m *AppModel) connectClient(timeout time.Duration) (*client.Client, config.NodeProfile, transport.ResolvedEndpoint, error) {
-	prof, err := m.cfg.ResolveNode(m.activeNodeName())
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
-	ep, err := transport.ResolveEndpoint(prof, m.via)
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
-	pin := ""
-	if ep.Channel == "lan" {
-		pin = prof.CertSHA256
-	}
-	return client.New(ep.BaseURL, prof.Token, pin, timeout), prof, ep, nil
+	return transport.ConnectAndSync(context.Background(), m.cfg, m.activeNodeName(), transport.ConnectOptions{
+		Via:            m.via,
+		RequestTimeout: timeout,
+	})
 }
 
 func (m AppModel) Init() tea.Cmd {

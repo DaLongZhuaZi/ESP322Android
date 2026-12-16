@@ -16,6 +16,7 @@ data class StoredPairedClient(
     val scope: String,
     val createdAtMs: Long,
     val lastSeenMs: Long,
+    val lastChannel: String = "",
 )
 
 data class PairingSession(
@@ -48,11 +49,19 @@ class BridgeAuthManager(
     private val _clients = MutableStateFlow<List<PairedClientDto>>(emptyList())
     val clients: StateFlow<List<PairedClientDto>> = _clients.asStateFlow()
 
+    private val _lastAccess = MutableStateFlow<ActiveClientAccess?>(null)
+    val lastAccess: StateFlow<ActiveClientAccess?> = _lastAccess.asStateFlow()
+
     fun restoreClients(saved: List<StoredPairedClient>) {
         synchronized(lock) {
             clientsByToken.clear()
             for (c in saved) {
-                clientsByToken[c.token] = c
+                val normalized = if (c.clientId == LOCAL_MCP_CLIENT_ID && c.name != LOCAL_MCP_CLIENT_NAME) {
+                    c.copy(name = LOCAL_MCP_CLIENT_NAME)
+                } else {
+                    c
+                }
+                clientsByToken[normalized.token] = normalized
             }
             emitClientsLocked()
         }
@@ -134,17 +143,27 @@ class BridgeAuthManager(
         )
     }
 
-    fun authenticate(authHeader: String?, requiredScope: BridgePermissionScope): AuthResult {
+    fun authenticate(
+        authHeader: String?,
+        requiredScope: BridgePermissionScope,
+        channel: String = "",
+    ): AuthResult {
         if (authHeader.isNullOrBlank() || !authHeader.startsWith("Bearer ", ignoreCase = true)) {
             return AuthResult.Unauthorized("缺少 Authorization Bearer Token")
         }
         val token = authHeader.substring(7).trim()
         val now = System.currentTimeMillis()
+        val incomingChannel = normalizeChannel(channel)
         val client = synchronized(lock) {
             val found = clientsByToken[token] ?: return@synchronized null
-            val updated = found.copy(lastSeenMs = now)
+            val nextChannel = incomingChannel.ifBlank { found.lastChannel }
+            val channelChanged = incomingChannel.isNotBlank() && incomingChannel != found.lastChannel
+            val updated = found.copy(lastSeenMs = now, lastChannel = nextChannel)
             clientsByToken[token] = updated
             emitClientsLocked()
+            if (channelChanged) {
+                onClientsChanged(clientsByToken.values.toList())
+            }
             updated
         } ?: return AuthResult.Unauthorized("无效或已被吊销的访问令牌")
 
@@ -153,7 +172,107 @@ class BridgeAuthManager(
         ) {
             return AuthResult.Forbidden("当前客户端仅具备只读监控权限 (monitor-only)")
         }
+        val activeChannel = incomingChannel.ifBlank { client.lastChannel }
+        if (activeChannel.isNotBlank()) {
+            _lastAccess.value = ActiveClientAccess(
+                clientId = client.clientId,
+                clientName = client.name,
+                channel = activeChannel,
+                atMs = now,
+            )
+        }
         return AuthResult.Authorized(client)
+    }
+
+    private fun normalizeChannel(raw: String): String {
+        val trimmed = raw.trim().lowercase()
+        if (trimmed.isEmpty()) return ""
+        return when (trimmed) {
+            "adb", "lan", "tailnet", "cloudflared", "ssh", "direct", "mcp", "mcp-local", "local", "cli-local" -> trimmed
+            else -> trimmed.take(24)
+        }
+    }
+
+    /**
+     * 查询固定 clientId 的本机 MCP 客户端凭证（不触发新建）。
+     */
+    fun findLocalMcpClient(): StoredPairedClient? {
+        synchronized(lock) {
+            return clientsByToken.values.firstOrNull { it.clientId == LOCAL_MCP_CLIENT_ID }
+        }
+    }
+
+    /**
+     * 幂等获取或创建本机 MCP 客户端持久 Token（供 DSH Go / Termux 等本机应用直连 127.0.0.1/mcp）。
+     */
+    fun getOrCreateLocalMcpClient(
+        defaultScope: BridgePermissionScope = BridgePermissionScope.FULL_CONTROL,
+    ): StoredPairedClient {
+        synchronized(lock) {
+            val existing = clientsByToken.values.firstOrNull { it.clientId == LOCAL_MCP_CLIENT_ID }
+            if (existing != null) return existing
+            val now = System.currentTimeMillis()
+            val token = generateAccessTokenLocked()
+            val created = StoredPairedClient(
+                clientId = LOCAL_MCP_CLIENT_ID,
+                name = LOCAL_MCP_CLIENT_NAME,
+                token = token,
+                scope = defaultScope.cliValue,
+                createdAtMs = now,
+                lastSeenMs = now,
+                lastChannel = "mcp-local",
+            )
+            clientsByToken[token] = created
+            emitClientsLocked()
+            onClientsChanged(clientsByToken.values.toList())
+            return created
+        }
+    }
+
+    /**
+     * 轮换（重新生成）本机 MCP 客户端的 Bearer Token，旧 Token 立即失效。
+     */
+    fun rotateLocalMcpToken(
+        scopeOverride: BridgePermissionScope? = null,
+    ): StoredPairedClient {
+        synchronized(lock) {
+            val existing = clientsByToken.values.firstOrNull { it.clientId == LOCAL_MCP_CLIENT_ID }
+            if (existing != null) {
+                clientsByToken.remove(existing.token)
+            }
+            val now = System.currentTimeMillis()
+            val newToken = generateAccessTokenLocked()
+            val nextScope = scopeOverride?.cliValue
+                ?: existing?.scope
+                ?: BridgePermissionScope.FULL_CONTROL.cliValue
+            val rotated = StoredPairedClient(
+                clientId = LOCAL_MCP_CLIENT_ID,
+                name = existing?.name ?: LOCAL_MCP_CLIENT_NAME,
+                token = newToken,
+                scope = nextScope,
+                createdAtMs = existing?.createdAtMs ?: now,
+                lastSeenMs = now,
+                lastChannel = existing?.lastChannel?.ifBlank { "mcp-local" } ?: "mcp-local",
+            )
+            clientsByToken[newToken] = rotated
+            if (_lastAccess.value?.clientId == LOCAL_MCP_CLIENT_ID) {
+                _lastAccess.value = null
+            }
+            emitClientsLocked()
+            onClientsChanged(clientsByToken.values.toList())
+            return rotated
+        }
+    }
+
+    private fun generateAccessTokenLocked(): String {
+        val tokenBytes = ByteArray(32)
+        random.nextBytes(tokenBytes)
+        return "esp_tok_" + tokenBytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    companion object {
+        const val LOCAL_MCP_CLIENT_ID = "local-mcp-agent"
+        const val LOCAL_MCP_CLIENT_NAME = "本机 MCP/CLI"
     }
 
     fun updateClientScope(clientId: String, scope: BridgePermissionScope) {
@@ -169,6 +288,9 @@ class BridgeAuthManager(
         synchronized(lock) {
             val removed = clientsByToken.entries.removeIf { it.value.clientId == clientId }
             if (removed) {
+                if (_lastAccess.value?.clientId == clientId) {
+                    _lastAccess.value = null
+                }
                 emitClientsLocked()
                 onClientsChanged(clientsByToken.values.toList())
             }
@@ -183,6 +305,7 @@ class BridgeAuthManager(
                 scope = it.scope,
                 createdAtMs = it.createdAtMs,
                 lastSeenMs = it.lastSeenMs,
+                lastChannel = it.lastChannel,
             )
         }
     }

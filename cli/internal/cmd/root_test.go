@@ -84,3 +84,21 @@ func TestParseTaggedEndpoints(t *testing.T) {
 		t.Fatalf("期望 3 个网络候选端点（不含 adb 环回），实际 %v", candidates)
 	}
 }
+
+func TestSubcommandsEnglishHelpHasNoChinese(t *testing.T) {
+	t.Setenv("ESPBRIDGE_CONFIG", filepath.Join(t.TempDir(), "cfg.json"))
+	for _, sub := range []string{"serial-bridge", "pair-local"} {
+		var stdout, stderr bytes.Buffer
+		root := NewRootCmdWithArgs(&stdout, &stderr, []string{"--lang", "en-US", sub, "--help"})
+		root.SetArgs([]string{"--lang", "en-US", sub, "--help"})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("执行 %s --help 失败: %v", sub, err)
+		}
+		helpOut := stdout.String()
+		for _, r := range helpOut {
+			if r >= 0x4E00 && r <= 0x9FFF {
+				t.Fatalf("%s --lang en-US --help 仍残留中文字符 %q:\n%s", sub, r, helpOut)
+			}
+		}
+	}
+}

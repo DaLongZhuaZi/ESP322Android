@@ -1,6 +1,6 @@
 {
   "name": "@dalongzhuazi/espbridge",
-  "version": "0.3.0-alpha.0",
+  "version": "0.4.0-alpha.0",
   "description": "Cross-platform ESP32 hardware bridge CLI, TUI & 14-tool MCP Server via Android USB-OTG (C2C).",
   "keywords": [
     "esp32",

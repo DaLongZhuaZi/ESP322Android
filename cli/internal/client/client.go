@@ -32,6 +32,8 @@ type HealthResponse struct {
 	Status     string `json:"status"`
 	APIVersion string `json:"apiVersion"`
 	Service    string `json:"service"`
+	NodeID     string `json:"nodeId,omitempty"`
+	NodeName   string `json:"nodeName,omitempty"`
 }
 
 type NodeInfo struct {
@@ -161,12 +163,20 @@ type MonitorResult struct {
 	Lines   []string `json:"lines"`
 }
 
+const ChannelHeader = "X-EspBridge-Channel"
+
 type Client struct {
 	BaseURL    string
 	Token      string
 	CertSHA256 string
+	Channel    string
 	HTTP       *http.Client
 	WSDialer   *websocket.Dialer
+}
+
+func (c *Client) WithChannel(channel string) *Client {
+	c.Channel = strings.TrimSpace(channel)
+	return c
 }
 
 func New(baseURL string, token string, certSha256 string, timeout time.Duration) *Client {
@@ -346,10 +356,7 @@ func (c *Client) StreamJobEvents(ctx context.Context, jobID string, onEvent func
 	if err != nil {
 		return nil, err
 	}
-	headers := http.Header{}
-	if c.Token != "" {
-		headers.Set("Authorization", "Bearer "+c.Token)
-	}
+	headers := c.wsHeaders()
 	conn, _, err := c.WSDialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		return nil, exitcode.New(exitcode.NodeUnreachable, "订阅刷写任务事件失败: "+err.Error(), "")
@@ -455,10 +462,7 @@ func (c *Client) MonitorSerial(
 	if err != nil {
 		return nil, err
 	}
-	headers := http.Header{}
-	if c.Token != "" {
-		headers.Set("Authorization", "Bearer "+c.Token)
-	}
+	headers := c.wsHeaders()
 	conn, _, err := c.WSDialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		return nil, exitcode.New(exitcode.NodeUnreachable, "打开串口 WebSocket 失败: "+err.Error(), "")
@@ -572,10 +576,7 @@ func (c *Client) SendAndExpect(
 	if err != nil {
 		return nil, err
 	}
-	headers := http.Header{}
-	if c.Token != "" {
-		headers.Set("Authorization", "Bearer "+c.Token)
-	}
+	headers := c.wsHeaders()
 	conn, _, err := c.WSDialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		return nil, exitcode.New(exitcode.NodeUnreachable, "打开串口 WebSocket 失败: "+err.Error(), "")
@@ -648,10 +649,7 @@ func (c *Client) OpenSerialSession(ctx context.Context, deviceID int, baud int) 
 	if err != nil {
 		return nil, err
 	}
-	headers := http.Header{}
-	if c.Token != "" {
-		headers.Set("Authorization", "Bearer "+c.Token)
-	}
+	headers := c.wsHeaders()
 	conn, _, err := c.WSDialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
 		return nil, exitcode.New(exitcode.NodeUnreachable, "打开串口 WebSocket 失败: "+err.Error(), "")
@@ -699,6 +697,22 @@ func (s *SerialSession) Send(data []byte) error {
 	frame := SerialWsFrame{
 		Type:       "tx",
 		DataBase64: base64.StdEncoding.EncodeToString(data),
+	}
+	return s.conn.WriteJSON(frame)
+}
+
+// SetControl 线程安全地向串口通道下发波特率及 DTR/RTS 电平控制指令。
+func (s *SerialSession) SetControl(baudRate *int, dtr *bool, rts *bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if s.closed {
+		return errors.New("串口会话已关闭")
+	}
+	frame := SerialWsFrame{
+		Type:     "control",
+		BaudRate: baudRate,
+		DTR:      dtr,
+		RTS:      rts,
 	}
 	return s.conn.WriteJSON(frame)
 }
@@ -753,6 +767,20 @@ func (c *Client) applyAuth(req *http.Request) {
 	if c.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
+	if ch := strings.TrimSpace(c.Channel); ch != "" {
+		req.Header.Set(ChannelHeader, ch)
+	}
+}
+
+func (c *Client) wsHeaders() http.Header {
+	headers := http.Header{}
+	if c.Token != "" {
+		headers.Set("Authorization", "Bearer "+c.Token)
+	}
+	if ch := strings.TrimSpace(c.Channel); ch != "" {
+		headers.Set(ChannelHeader, ch)
+	}
+	return headers
 }
 
 func (c *Client) toWSURL(path string) (string, error) {

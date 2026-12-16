@@ -224,30 +224,17 @@ func ToolDefinitions() []ToolDefinition {
 }
 
 func connectClient(defaultNode string, via string, overrideNode string, timeout time.Duration) (*client.Client, config.NodeProfile, transport.ResolvedEndpoint, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
 	target := strings.TrimSpace(overrideNode)
 	if target == "" {
 		target = defaultNode
 	}
-	prof, err := cfg.ResolveNode(target)
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
-	ep, err := transport.ResolveEndpoint(prof, via)
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
-	pin := ""
-	if ep.Channel == "lan" {
-		pin = prof.CertSHA256
-	}
 	if timeout <= 0 {
 		timeout = 60 * time.Second
 	}
-	return client.New(ep.BaseURL, prof.Token, pin, timeout), prof, ep, nil
+	return transport.ConnectAndSync(context.Background(), nil, target, transport.ConnectOptions{
+		Via:            via,
+		RequestTimeout: timeout,
+	})
 }
 
 func resolveDevice(ctx context.Context, cli *client.Client, args map[string]any) (int, error) {

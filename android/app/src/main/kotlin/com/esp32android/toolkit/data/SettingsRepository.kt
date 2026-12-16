@@ -126,6 +126,21 @@ class SettingsRepository(private val context: Context) {
         } ?: ReverseSshTunnelConfig()
     }
 
+    val lastActiveRemotesRawFlow: Flow<String?> = context.toolkitDataStore.data.map { prefs ->
+        prefs[KEY_LAST_ACTIVE_REMOTES]
+    }
+
+    suspend fun saveLastActiveRemotes(channels: Set<String>) {
+        val normalized = channels
+            .map { it.trim().lowercase() }
+            .filter { it == "tailnet" || it == "cloudflared" || it == "ssh" }
+            .toSortedSet()
+            .joinToString(",")
+        context.toolkitDataStore.edit { prefs ->
+            prefs[KEY_LAST_ACTIVE_REMOTES] = normalized
+        }
+    }
+
     suspend fun saveTailnetConfig(config: TailnetTunnelConfig) {
         context.toolkitDataStore.edit { prefs ->
             prefs[KEY_TAILNET_CONFIG] = json.encodeToString(config)
@@ -198,6 +213,7 @@ class SettingsRepository(private val context: Context) {
         private val KEY_TAILNET_CONFIG = stringPreferencesKey("tunnel_tailnet_json")
         private val KEY_CLOUDFLARED_CONFIG = stringPreferencesKey("tunnel_cloudflared_json")
         private val KEY_REVERSE_SSH_CONFIG = stringPreferencesKey("tunnel_reverse_ssh_json")
+        private val KEY_LAST_ACTIVE_REMOTES = stringPreferencesKey("bridge_last_active_remotes_csv")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         private val KEY_THEME_MODE = stringPreferencesKey("app_theme_mode")
         private val KEY_UPDATE_API_URL = stringPreferencesKey("app_update_api_url")

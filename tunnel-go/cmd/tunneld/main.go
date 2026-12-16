@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/esp32android/toolkit/tunnel-go/pkg/dnsfix"
+	"github.com/esp32android/toolkit/tunnel-go/pkg/netif"
 	"github.com/esp32android/toolkit/tunnel-go/pkg/tunnelcore"
 )
 
@@ -26,6 +27,7 @@ func main() {
 	}
 
 	dnsfix.InstallDefaultResolver()
+	netif.Install()
 	ctrl := tunnelcore.NewController(*stateDir, *targetAddr)
 
 	mux := http.NewServeMux()
@@ -59,6 +61,25 @@ func main() {
 			return
 		}
 		ctrl.SetSystemDNS(req.Servers)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+
+	mux.HandleFunc("/interfaces", authWrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"read body failed"}`))
+			return
+		}
+		if err := ctrl.SetNetworkInterfaces(string(body)); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 

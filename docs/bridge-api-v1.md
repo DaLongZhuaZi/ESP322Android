@@ -53,6 +53,11 @@ espbridge://pair?v=1&nodeId=<uuid>&name=<url-encoded>&endpoints=<csv>&certSha256
 | `POST /v1/devices/{id}/reset` | 执行 `default_reset` / `usb_reset` / `hard_reset` 或 DTR/RTS 切换 | `full-control` |
 | `POST /v1/devices/{id}/erase` | 擦除全片或指定分区（如 `nvs`）或区间（`offset`+`size`） | `full-control` |
 | `POST /v1/devices/{id}/dump` | 转储指定区间 Flash 数据并生成可下载 Blob（返回 `sha256` 与 `size`） | `full-control` |
+| `OPTIONS / GET / POST / DELETE /mcp` | Android 原生 MCP Streamable HTTP 端点（支持 `Mcp-Session-Id` 会话管理与 `DELETE /mcp` 主动终止在途调用并释锁；10 工具 / 3 资源 / 2 Prompts；`GET` 固定返回 `405`；强制 Origin 白名单与 Bearer 鉴权；通知返回 `202`） | `monitor-only`+（写操作需 `full-control`） |
+| `GET /v1/cli/binary` | 离线下载内置 `linux/arm64` 原生 `espbridge` 可执行文件（APK 内嵌 `libespbridge.so`） | `monitor-only`+ |
+| `GET /v1/cli/install.sh` | 动态生成带当前 Bearer Token 的 Termux / Linux 一键安装与 `pair-local` 绑定脚本 | `monitor-only`+ |
+
+> **接入通道标识头 `X-EspBridge-Channel`**：客户端可选携带 `adb`、`lan`、`tailnet`、`cloudflared`、`ssh`、`local`、`cli-local`、`mcp-local` 或 `mcp`，Android 端会在主界面「最近接入」卡片中实时联动显示当前客户端与接入通道。
 
 ## 3. 标准错误响应体
 

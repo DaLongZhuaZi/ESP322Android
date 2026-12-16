@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
@@ -49,6 +52,10 @@ class TunnelDaemonClient(
     private var process: Process? = null
     private var pollJob: Job? = null
     private var networkCallbackRegistered = false
+    @Volatile
+    private var tailnetDesiredRunning = false
+    @Volatile
+    private var sshDesiredRunning = false
 
     private val _daemonStatus = MutableStateFlow<TunnelDaemonStatus?>(null)
     val daemonStatus: StateFlow<TunnelDaemonStatus?> = _daemonStatus.asStateFlow()
@@ -62,11 +69,15 @@ class TunnelDaemonClient(
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
             pushDnsList(extractDnsCsv(linkProperties))
+            pushInterfacesJson(extractInterfacesJson(linkProperties))
         }
 
         override fun onAvailable(network: Network) {
             val lp = connectivityManager?.getLinkProperties(network)
-            if (lp != null) pushDnsList(extractDnsCsv(lp))
+            if (lp != null) {
+                pushDnsList(extractDnsCsv(lp))
+                pushInterfacesJson(extractInterfacesJson(lp))
+            }
         }
     }
 
@@ -116,12 +127,15 @@ class TunnelDaemonClient(
 
             registerDnsMonitor()
             syncCurrentSystemDns()
+            syncCurrentSystemInterfacesNow()
             startPolling()
         }
     }
 
     suspend fun startTailnet(config: TailnetTunnelConfig, localBridgePort: Int = 48321): Result<Unit> {
+        tailnetDesiredRunning = true
         ensureStarted(localBridgePort).onFailure { return Result.failure(it) }
+        syncCurrentSystemInterfacesNow()
         _tailnetState.value = TunnelState.Starting
         return postJson("/tailnet/start", json.encodeToString(config)).onFailure {
             _tailnetState.value = TunnelState.Error(it.message ?: "启动 Tailnet 失败")
@@ -129,12 +143,13 @@ class TunnelDaemonClient(
     }
 
     suspend fun stopTailnet(): Result<Unit> {
-        val res = if (process?.isAlive == true) postJson("/tailnet/stop", "{}") else Result.success(Unit)
+        tailnetDesiredRunning = false
         _tailnetState.value = TunnelState.Stopped
-        return res
+        return if (process?.isAlive == true) postJson("/tailnet/stop", "{}") else Result.success(Unit)
     }
 
     suspend fun startReverseSsh(config: ReverseSshTunnelConfig, localBridgePort: Int = 48321): Result<Unit> {
+        sshDesiredRunning = true
         ensureStarted(localBridgePort).onFailure { return Result.failure(it) }
         _sshState.value = TunnelState.Starting
         return postJson("/ssh/start", json.encodeToString(config)).onFailure {
@@ -143,12 +158,14 @@ class TunnelDaemonClient(
     }
 
     suspend fun stopReverseSsh(): Result<Unit> {
-        val res = if (process?.isAlive == true) postJson("/ssh/stop", "{}") else Result.success(Unit)
+        sshDesiredRunning = false
         _sshState.value = TunnelState.Stopped
-        return res
+        return if (process?.isAlive == true) postJson("/ssh/stop", "{}") else Result.success(Unit)
     }
 
     suspend fun stopAll() {
+        tailnetDesiredRunning = false
+        sshDesiredRunning = false
         pollJob?.cancel()
         pollJob = null
         unregisterDnsMonitor()
@@ -170,8 +187,16 @@ class TunnelDaemonClient(
             while (isActive && process?.isAlive == true) {
                 runCatching { fetchStatus() }.onSuccess { st ->
                     _daemonStatus.value = st
-                    _tailnetState.value = mapTailnetState(st.tailnet)
-                    _sshState.value = mapSshState(st.ssh)
+                    _tailnetState.value = if (tailnetDesiredRunning) {
+                        mapTailnetState(st.tailnet)
+                    } else {
+                        TunnelState.Stopped
+                    }
+                    _sshState.value = if (sshDesiredRunning) {
+                        mapSshState(st.ssh)
+                    } else {
+                        TunnelState.Stopped
+                    }
                 }
                 delay(1800L)
             }
@@ -220,6 +245,13 @@ class TunnelDaemonClient(
         pushDnsList(extractDnsCsv(lp))
     }
 
+    private suspend fun syncCurrentSystemInterfacesNow() {
+        if (process?.isAlive != true) return
+        val lp = connectivityManager?.activeNetwork?.let { connectivityManager.getLinkProperties(it) }
+        val payload = if (lp != null) extractInterfacesJson(lp) else defaultLoopbackInterfacesJson()
+        postJson("/interfaces", payload)
+    }
+
     private fun extractDnsCsv(lp: LinkProperties): String {
         val v4 = lp.dnsServers
             .filterIsInstance<Inet4Address>()
@@ -228,11 +260,72 @@ class TunnelDaemonClient(
         return all.joinToString(",")
     }
 
+    private fun extractInterfacesJson(lp: LinkProperties): String {
+        val ifName = lp.interfaceName?.takeIf { it.isNotBlank() } ?: "wlan0"
+        val addrs = lp.linkAddresses.mapNotNull { linkAddr ->
+            val host = linkAddr.address?.hostAddress?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val cleanHost = host.substringBefore('%')
+            "$cleanHost/${linkAddr.prefixLength}"
+        }
+        return buildJsonArray {
+            if (addrs.isNotEmpty()) {
+                addJsonObject {
+                    put("name", ifName)
+                    put("index", 2)
+                    put("up", true)
+                    put("loopback", false)
+                    put(
+                        "addrs",
+                        buildJsonArray {
+                            addrs.forEach { add(it) }
+                        },
+                    )
+                }
+            }
+            addJsonObject {
+                put("name", "lo")
+                put("index", 1)
+                put("up", true)
+                put("loopback", true)
+                put(
+                    "addrs",
+                    buildJsonArray {
+                        add("127.0.0.1/8")
+                        add("::1/128")
+                    },
+                )
+            }
+        }.toString()
+    }
+
+    private fun defaultLoopbackInterfacesJson(): String = buildJsonArray {
+        addJsonObject {
+            put("name", "lo")
+            put("index", 1)
+            put("up", true)
+            put("loopback", true)
+            put(
+                "addrs",
+                buildJsonArray {
+                    add("127.0.0.1/8")
+                    add("::1/128")
+                },
+            )
+        }
+    }.toString()
+
     private fun pushDnsList(csv: String) {
         if (csv.isBlank() || process?.isAlive != true) return
         scope.launch(Dispatchers.IO) {
             val payload = buildJsonObject { put("servers", csv) }.toString()
             runCatching { postJson("/dns", payload) }
+        }
+    }
+
+    private fun pushInterfacesJson(payload: String) {
+        if (payload.isBlank() || process?.isAlive != true) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { postJson("/interfaces", payload) }
         }
     }
 
@@ -273,6 +366,20 @@ class TunnelDaemonClient(
             } finally {
                 conn.disconnect()
             }
+        }
+    }
+
+    fun hasPersistedTailnetLogin(): Boolean {
+        val tsnetDir = File(appContext.filesDir, "tunnel_state/tsnet")
+        if (!tsnetDir.isDirectory) return false
+        val stateFile = File(tsnetDir, "tailscaled.state")
+        if (stateFile.isFile && stateFile.length() > 0L) return true
+        return tsnetDir.listFiles()?.any { it.isFile && it.name.endsWith(".state") && it.length() > 0L } == true
+    }
+
+    fun clearTailnetLoginState() {
+        runCatching {
+            File(appContext.filesDir, "tunnel_state/tsnet").deleteRecursively()
         }
     }
 

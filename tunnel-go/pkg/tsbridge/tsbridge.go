@@ -226,6 +226,9 @@ func (m *Manager) refreshOnce(ctx context.Context, srv *tsnet.Server, cfg Config
 	m.status.TailscaleIPs = ips
 	m.status.Endpoint = endpoint
 	m.status.Running = true
+	if st.BackendState == "Running" || st.BackendState == "NeedsLogin" {
+		m.status.LastError = ""
+	}
 }
 
 func proxyTCP(inbound net.Conn, targetAddr string) {

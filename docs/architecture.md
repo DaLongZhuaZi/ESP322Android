@@ -15,7 +15,7 @@
 | **刷写引擎路线** | **纯 Kotlin 实现 SLIP + ROM/Stub 压缩刷写** | 内置官方 `esp-flasher-stub`（烧录桩程序）JSON 资产，零 NDK/JNI 烧录维护成本；原生适配 Kotlin Coroutines（协程）取消与原生 USB 重枚举续接。 |
 | **目标硬件范围** | **全系列 ESP32（ESP32 / S2 / S3 / C3 / C6 / H2）** | 同时覆盖外置 USB-UART 桥接芯片（CP210x / CH34x / CH9102 / FT232 等）与乐鑫原生 USB-Serial/JTAG / USB-OTG CDC（通信设备类）。 |
 | **深度软件兼容** | **`esptool` 全量参数 + `flasher_args.json` + 全功能串口配置** | 支持 ESP-IDF 构建产物一键解析、Bootloader 镜像头参数修补、设备维护工具及全量串口物理/流控/ANSI/独立 DTR-RTS 控制。 |
-| **桌面 Agent 入口** | **Go 单文件跨平台 CLI（`espbridge`）** | Windows / Linux / macOS 零外部依赖；CLI 为第一公民（支持 `--json` / `--ndjson` 与标准化退出码），同时内置轻量 `espbridge mcp` 标准 stdio MCP（模型上下文协议）Server 子命令。 |
+| **桌面 / 本机 Agent 入口** | **Go 单文件跨平台 CLI + 原生 Android `/mcp`** | Windows / Linux / macOS 与 Termux 零外部依赖；CLI 支持 `--json` / `--ndjson`、`serial-bridge`（RFC 2217 + PTY）及 `espbridge mcp`；Android 网关同时直接开放 Streamable HTTP `/mcp` 与 `/v1/cli/*` 离线分发。 |
 | **内置加密隧道** | **全套内置，免装独立 Tailscale App，默认主攻 `arm64-v8a`** | 集成 `tsnet`（Tailscale 官方 Tailnet + 自建 Headscale 私有网络，纯用户态不占 VPN 槽位）、`cloudflared`（命名/临时隧道）、LAN TLS/mDNS、ADB 端口转发及反向 SSH；原生库主攻 `arm64-v8a` 控制 APK 体积。 |
 | **零信任安全模型** | **配对 Token + 证书 Pinning + 权限分级 + 租赁锁** | 首次配对签发 256-bit Bearer Token（不记名令牌）与自签名 TLS 指纹钉扎；支持只读/刷写权限隔离与设备独占租约。 |
 | **研发环境基线** | **JDK 21 / SDK 35 / NDK 28.2 / Go 1.27.4 / ADB** | 实测本机环境：JDK `OpenJDK 21.0.8`（`F:\AndroidStudio\jbr`）、Android SDK `D:\Android\Sdk`（`android-34/35/36`、`build-tools 35.0.0/36.0.0`）、Go `1.27.4`、ADB 就绪；Android 设定 `minSdk = 24`、`compileSdk = 35`、`targetSdk = 35`。 |
@@ -102,10 +102,11 @@ ESP322Android/
 │   ├── go.mod
 │   ├── cmd/                              # cobra 命令树（discover/pair/flash/monitor/send/mcp...）
 │   ├── internal/
-│   │   ├── client/                       # REST + WebSocket 客户端与 TLS 指纹校验
-│   │   ├── transport/                    # 多通道自动路由器（ADB / LAN / Tailnet / CF / SSH）
+│   │   ├── client/                       # REST + WebSocket 客户端与 TLS 指纹校验（含串口 DTR/RTS/波特率控制）
+│   │   ├── transport/                    # 多通道自动路由器（local / ADB / LAN / Tailnet / CF / SSH）
+│   │   ├── serialbridge/                 # RFC 2217 (Telnet Option 44) 与 Linux/Android PTY 伪终端串口桥
 │   │   ├── idf/                          # ESP-IDF flasher_args.json 解析与分片上传器
-│   │   └── mcp/                          # 轻量 stdio MCP Server 映射层
+│   │   └── mcp/                          # Streamable HTTP 与 stdio MCP Server 映射层
 └── android/                              # [Android Gradle 多模块工程根目录]
     ├── gradle/libs.versions.toml
     ├── settings.gradle.kts               # :app, :core:protocol, :core:usb, :core:terminal, :core:bridge, :core:tunnel
@@ -119,8 +120,9 @@ ESP322Android/
     └── app/                              # [Android App] Compose 5 大页面、AppContainer、BridgeDaemonService
         └── src/main/
             ├── AndroidManifest.xml
+            ├── assets/docs/              # 内置 SKILL.md、本机 MCP、Termux 与 API v1 离线文档资产
             ├── assets/stubs/             # esp32*.json 官方 Stub 资产
-            ├── jniLibs/arm64-v8a/        # libcloudflared.so（满足 Android 10+ W^X）
+            ├── jniLibs/arm64-v8a/        # libtunneld.so、libcloudflared.so 与离线分发 libespbridge.so
             └── res/xml/device_filter.xml # 十进制 VID/PID 自动唤醒表
 ```
 

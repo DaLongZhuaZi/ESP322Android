@@ -1,6 +1,6 @@
 {
   "name": "espbridge",
-  "version": "0.3.0-alpha",
+  "version": "0.4.0-alpha",
   "description": "Official plugin bundle to inspect, monitor, and flash ESP32 boards remotely via an Android USB-OTG bridge.",
   "skills": [
     "./skills/espbridge"

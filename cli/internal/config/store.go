@@ -12,13 +12,15 @@ import (
 
 // NodeProfile 保存已配对的 Android 转接节点凭据与多通道端点。
 type NodeProfile struct {
-	NodeID     string            `json:"nodeId"`
-	Name       string            `json:"name"`
-	Token      string            `json:"token"`
-	Scope      string            `json:"scope"`
-	CertSHA256 string            `json:"certSha256,omitempty"`
-	ADBSerial  string            `json:"adbSerial,omitempty"`
-	Endpoints  map[string]string `json:"endpoints"`
+	NodeID       string            `json:"nodeId"`
+	Name         string            `json:"name"`
+	Token        string            `json:"token"`
+	Scope        string            `json:"scope"`
+	CertSHA256   string            `json:"certSha256,omitempty"`
+	ADBSerial    string            `json:"adbSerial,omitempty"`
+	LastChannel  string            `json:"lastChannel,omitempty"`
+	LastSyncedAt int64             `json:"lastSyncedAt,omitempty"`
+	Endpoints    map[string]string `json:"endpoints"`
 }
 
 type Config struct {

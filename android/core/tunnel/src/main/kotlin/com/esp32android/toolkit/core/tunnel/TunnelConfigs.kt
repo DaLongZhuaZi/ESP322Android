@@ -8,6 +8,10 @@ data class TailnetTunnelConfig(
     val controlUrl: String = "",
     val authKey: String = "",
     val listenPort: Int = 48321,
+    val lastDnsName: String = "",
+    val lastIps: List<String> = emptyList(),
+    val lastEndpoint: String = "",
+    val lastConnectedAtMs: Long = 0L,
 )
 
 @Serializable
@@ -15,6 +19,8 @@ data class CloudflaredTunnelConfig(
     val mode: String = "quick", // "quick" | "named"
     val tunnelToken: String = "",
     val customDomain: String = "",
+    val lastEndpoint: String = "",
+    val lastConnectedAtMs: Long = 0L,
 )
 
 @Serializable
@@ -25,6 +31,9 @@ data class ReverseSshTunnelConfig(
     val password: String = "",
     val hostKeySha256: String = "",
     val remoteBindAddr: String = "127.0.0.1:48321",
+    val lastConnectedEndpoint: String = "",
+    val lastHostFingerprint: String = "",
+    val lastConnectedAtMs: Long = 0L,
 )
 
 @Serializable
@@ -55,6 +64,7 @@ data class TunnelDaemonStatus(
     val stateDir: String = "",
     val localBridgeAddr: String = "",
     val dnsServers: List<String> = emptyList(),
+    val interfaceCount: Int = 0,
     val tailnet: TailnetDaemonStatus = TailnetDaemonStatus(),
     val ssh: SshDaemonStatus = SshDaemonStatus(),
 )

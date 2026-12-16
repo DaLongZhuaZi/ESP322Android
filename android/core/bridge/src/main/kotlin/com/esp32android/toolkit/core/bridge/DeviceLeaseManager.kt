@@ -78,6 +78,27 @@ class DeviceLeaseManager {
         }
     }
 
+    /**
+     * 释放指定客户端当前持有的全部设备租约，返回清理数量。
+     */
+    fun releaseAllForClient(clientId: String): Int {
+        if (clientId.isBlank()) return 0
+        synchronized(lock) {
+            var count = 0
+            val it = leases.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value.ownerClientId == clientId) {
+                    it.remove()
+                    count++
+                }
+            }
+            if (count > 0) {
+                _leasesState.value = leases.toMap()
+            }
+            return count
+        }
+    }
+
     private fun purgeExpiredLocked(now: Long) {
         if (leases.entries.removeIf { it.value.expiresAtMs <= now }) {
             _leasesState.value = leases.toMap()

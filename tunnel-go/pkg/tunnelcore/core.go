@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/esp32android/toolkit/tunnel-go/pkg/dnsfix"
+	"github.com/esp32android/toolkit/tunnel-go/pkg/netif"
 	"github.com/esp32android/toolkit/tunnel-go/pkg/sshrev"
 	"github.com/esp32android/toolkit/tunnel-go/pkg/tsbridge"
 )
@@ -21,6 +22,7 @@ type StatusSnapshot struct {
 	StateDir        string          `json:"stateDir"`
 	LocalBridgeAddr string          `json:"localBridgeAddr"`
 	DNSServers      []string        `json:"dnsServers"`
+	InterfaceCount  int             `json:"interfaceCount"`
 	Tailnet         tsbridge.Status `json:"tailnet"`
 	SSH             sshrev.Status   `json:"ssh"`
 }
@@ -37,6 +39,7 @@ func NewController(stateDir string, localBridgeAddr string) *Controller {
 		localBridgeAddr = "127.0.0.1:48321"
 	}
 	dnsfix.InstallDefaultResolver()
+	netif.Install()
 	return &Controller{
 		stateDir:        stateDir,
 		localBridgeAddr: localBridgeAddr,
@@ -47,6 +50,16 @@ func NewController(stateDir string, localBridgeAddr string) *Controller {
 
 func (c *Controller) SetSystemDNS(dnsServersCSV string) {
 	dnsfix.SetServers(dnsServersCSV)
+}
+
+// SetNetworkInterfaces 接收来自 Android ConnectivityManager 的网卡快照。
+func (c *Controller) SetNetworkInterfaces(rawJSON string) error {
+	var specs []netif.InterfaceSpec
+	if err := json.Unmarshal([]byte(rawJSON), &specs); err != nil {
+		return err
+	}
+	netif.SetInterfaces(specs)
+	return nil
 }
 
 func (c *Controller) StartTailnet(configJSON string) error {
@@ -88,6 +101,7 @@ func (c *Controller) Status() StatusSnapshot {
 		StateDir:        c.stateDir,
 		LocalBridgeAddr: c.localBridgeAddr,
 		DNSServers:      dnsfix.GetServers(),
+		InterfaceCount:  netif.Count(),
 		Tailnet:         c.tsMgr.Status(),
 		SSH:             c.sshMgr.Status(),
 	}

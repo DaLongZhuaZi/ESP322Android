@@ -2,50 +2,55 @@ package com.esp32android.toolkit.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -70,7 +75,9 @@ import com.esp32android.toolkit.core.terminal.LogEntry
 import com.esp32android.toolkit.core.terminal.TerminalStreamProcessor
 import com.esp32android.toolkit.core.usb.UsbSessionMode
 import com.esp32android.toolkit.di.AppContainer
-import com.esp32android.toolkit.ui.i18n.LocalAppStrings
+import com.esp32android.toolkit.ui.components.CompactBadge
+import com.esp32android.toolkit.ui.components.CompactNoticeBar
+import com.esp32android.toolkit.ui.components.rememberAppSemanticColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,12 +85,13 @@ import java.util.Locale
 
 private val COMMON_BAUD_RATES = listOf(74880, 115200, 230400, 460800, 921600, 1500000)
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TerminalScreen(appContainer: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val controller = appContainer.terminalController
+    val semanticColors = rememberAppSemanticColors()
 
     val connState by appContainer.usbSessionManager.state.collectAsStateWithLifecycle()
     val snapshot by controller.snapshot.collectAsStateWithLifecycle()
@@ -93,15 +101,15 @@ fun TerminalScreen(appContainer: AppContainer) {
     val statusBanner by controller.statusBanner.collectAsStateWithLifecycle()
 
     var showBaudMenu by remember { mutableStateOf(false) }
-    var showConfigDialog by remember { mutableStateOf(false) }
+    var showConfigSheet by remember { mutableStateOf(false) }
+    var showAdvancedSendSheet by remember { mutableStateOf(false) }
     var showSaveQuickCmdDialog by remember { mutableStateOf(false) }
 
+    var showFilterInput by remember { mutableStateOf(false) }
     var filterQuery by remember { mutableStateOf("") }
     var showTimestamp by remember { mutableStateOf(true) }
     var autoScroll by remember { mutableStateOf(true) }
 
-    // 发送模式：0 = 普通文本/HEX，1 = 自定义二进制帧
-    var sendTabIndex by remember { mutableIntStateOf(0) }
     var plainInput by remember { mutableStateOf("") }
     var plainAsHex by remember { mutableStateOf(false) }
     var intervalMsText by remember { mutableStateOf("1000") }
@@ -155,15 +163,14 @@ fun TerminalScreen(appContainer: AppContainer) {
     }
 
     val isConnected = connState.mode == UsbSessionMode.TERMINAL_ACTIVE
-    val strings = LocalAppStrings.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // 顶部状态与快捷硬件控制条
+        // 1. 顶部连接与硬件控制行
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,22 +178,26 @@ fun TerminalScreen(appContainer: AppContainer) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AssistChip(
-                onClick = { showBaudMenu = true },
-                label = {
-                    val tag = if (isConnected) strings.terminalOnline else strings.terminalOffline
-                    Text("$tag · ${serialConfig.baudRate}bps")
-                },
-            )
-            DropdownMenu(expanded = showBaudMenu, onDismissRequest = { showBaudMenu = false }) {
-                COMMON_BAUD_RATES.forEach { baud ->
-                    DropdownMenuItem(
-                        text = { Text("$baud bps") },
-                        onClick = {
-                            showBaudMenu = false
-                            controller.updateSerialConfig(serialConfig.copy(baudRate = baud))
-                        },
-                    )
+            Box {
+                CompactBadge(
+                    text = "${serialConfig.baudRate}bps",
+                    containerColor = if (isConnected) semanticColors.okBg else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (isConnected) semanticColors.okFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                    dotColor = if (isConnected) semanticColors.ok else semanticColors.neutral,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { showBaudMenu = true },
+                )
+                DropdownMenu(expanded = showBaudMenu, onDismissRequest = { showBaudMenu = false }) {
+                    COMMON_BAUD_RATES.forEach { baud ->
+                        DropdownMenuItem(
+                            text = { Text("$baud bps") },
+                            onClick = {
+                                showBaudMenu = false
+                                controller.updateSerialConfig(serialConfig.copy(baudRate = baud))
+                            },
+                        )
+                    }
                 }
             }
 
@@ -212,35 +223,28 @@ fun TerminalScreen(appContainer: AppContainer) {
                     }
                     controller.updateSerialConfig(serialConfig.copy(encoding = next))
                 },
-                label = { Text(if (serialConfig.encoding == DisplayEncoding.HEX) "HEX视图" else "文本视图") },
+                label = { Text(if (serialConfig.encoding == DisplayEncoding.HEX) "HEX" else "TXT") },
             )
-            FilterChip(
-                selected = serialConfig.ansiColorEnabled,
-                onClick = {
-                    controller.updateSerialConfig(serialConfig.copy(ansiColorEnabled = !serialConfig.ansiColorEnabled))
-                },
-                label = { Text("ANSI彩色") },
-            )
-            OutlinedButton(onClick = { showConfigDialog = true }) {
-                Text("高级配置")
+            OutlinedButton(
+                onClick = { showConfigSheet = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text("配置")
             }
         }
 
-        // 过滤、时间戳与导出控制条
+        // 2. 紧凑工具条（按需展开过滤框，最大化日志区高度）
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
-                value = filterQuery,
-                onValueChange = {
-                    filterQuery = it
-                    controller.setFilterQuery(it)
-                },
-                placeholder = { Text("过滤关键字") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
+            FilterChip(
+                selected = showFilterInput || filterQuery.isNotEmpty(),
+                onClick = { showFilterInput = !showFilterInput },
+                label = { Text("过滤") },
             )
             FilterChip(
                 selected = showTimestamp,
@@ -252,39 +256,57 @@ fun TerminalScreen(appContainer: AppContainer) {
                 onClick = { autoScroll = !autoScroll },
                 label = { Text("滚屏") },
             )
-            TextButton(onClick = { controller.clearLogs() }) { Text("清屏") }
-            TextButton(onClick = {
-                exportLauncher.launch("esp32_serial_${System.currentTimeMillis()}.log")
-            }) { Text("导出") }
-        }
-
-        statusBanner?.let { banner ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth(),
+            TextButton(
+                onClick = { controller.clearLogs() },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = banner,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = { controller.clearStatusBanner() }) { Text("关闭") }
-                }
+                Text("清屏")
+            }
+            TextButton(
+                onClick = {
+                    exportLauncher.launch("esp32_serial_${System.currentTimeMillis()}.log")
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            ) {
+                Text("导出")
             }
         }
 
-        // 终端日志视口
+        AnimatedVisibility(visible = showFilterInput || filterQuery.isNotEmpty()) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = {
+                    filterQuery = it
+                    controller.setFilterQuery(it)
+                },
+                placeholder = { Text("输入过滤关键字") },
+                trailingIcon = {
+                    if (filterQuery.isNotEmpty()) {
+                        TextButton(onClick = {
+                            filterQuery = ""
+                            controller.setFilterQuery("")
+                        }) {
+                            Text("清空")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        statusBanner?.let { banner ->
+            CompactNoticeBar(
+                text = banner,
+                isError = true,
+                onDismiss = { controller.clearStatusBanner() },
+            )
+        }
+
+        // 3. 日志黑框视口（核心视觉重心）
         Surface(
             color = Color(0xFF101318),
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -295,7 +317,7 @@ fun TerminalScreen(appContainer: AppContainer) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = if (isConnected) "已就绪，等待串口数据..." else "未连接设备，请先在「连接」页授权并打开串口",
+                        text = if (isConnected) "等待串口数据..." else "未连接设备",
                         color = Color(0xFF8E97A4),
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -324,26 +346,32 @@ fun TerminalScreen(appContainer: AppContainer) {
             }
         }
 
-        // 收发字节统计
+        // 4. 单行收发计数与定时发送停靠胶囊
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "RX: ${snapshot.totalReceivedBytes} B | TX: ${snapshot.totalTransmittedBytes} B | 行数: ${snapshot.entries.size}",
+                text = "RX ${snapshot.totalReceivedBytes} B · TX ${snapshot.totalTransmittedBytes} B · ${snapshot.entries.size} 行",
                 style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (periodicSending) {
-                Text(
-                    text = "定时循环发送中...",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                CompactBadge(
+                    text = "循环 ${intervalMsText}ms · 停止",
+                    containerColor = semanticColors.warnBg,
+                    contentColor = semanticColors.warnFg,
+                    dotColor = semanticColors.warn,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { controller.stopPeriodicSend() },
                 )
             }
         }
 
-        // 快捷指令条
+        // 5. 快捷指令条
         if (quickCommands.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -360,75 +388,128 @@ fun TerminalScreen(appContainer: AppContainer) {
             }
         }
 
-        // 底部发送面板
-        HorizontalDivider()
-        TabRow(selectedTabIndex = sendTabIndex) {
-            Tab(selected = sendTabIndex == 0, onClick = { sendTabIndex = 0 }, text = { Text("普通发送") })
-            Tab(selected = sendTabIndex == 1, onClick = { sendTabIndex = 1 }, text = { Text("自定义二进制帧") })
+        // 6. 极简底部发送行（高级发送/定时入抽屉）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = plainInput,
+                onValueChange = { plainInput = it },
+                placeholder = { Text(if (plainAsHex) "HEX，如 AA 55" else "发送指令") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            FilterChip(
+                selected = plainAsHex,
+                onClick = { plainAsHex = !plainAsHex },
+                label = { Text("HEX") },
+            )
+            OutlinedButton(
+                onClick = { showAdvancedSendSheet = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+            ) {
+                Text("帧")
+            }
+            Button(
+                enabled = isConnected && plainInput.isNotEmpty(),
+                onClick = {
+                    if (plainAsHex) controller.sendHex(plainInput) else controller.sendText(plainInput)
+                },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            ) {
+                Text("发送")
+            }
         }
+    }
 
-        if (sendTabIndex == 0) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    // 抽屉 1：串口配置与预设
+    if (showConfigSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showConfigSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            SerialConfigSheetContent(
+                initialConfig = serialConfig,
+                profiles = appContainer.builtInTerminalProfiles,
+                onApplyProfile = { controller.applyProfile(it) },
+                onConfirm = { updated ->
+                    controller.updateSerialConfig(updated)
+                    showConfigSheet = false
+                },
+                onDismiss = { showConfigSheet = false },
+            )
+        }
+    }
+
+    // 抽屉 2：高级发送（定时循环 + 自定义二进制帧）
+    if (showAdvancedSendSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAdvancedSendSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = plainInput,
-                    onValueChange = { plainInput = it },
-                    placeholder = { Text(if (plainAsHex) "输入 HEX，如 AA 55 01" else "输入指令文本") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
+                Text(
+                    text = "定时与自定义帧发送",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                FilterChip(
-                    selected = plainAsHex,
-                    onClick = { plainAsHex = !plainAsHex },
-                    label = { Text("HEX") },
-                )
-                Button(
-                    enabled = isConnected && plainInput.isNotEmpty(),
-                    onClick = {
-                        if (plainAsHex) controller.sendHex(plainInput) else controller.sendText(plainInput)
-                    },
+
+                // 定时循环发送
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("发送")
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("定时发送(ms)", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = intervalMsText,
-                    onValueChange = { intervalMsText = it.filter { ch -> ch.isDigit() } },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                )
-                Switch(
-                    checked = periodicSending,
-                    enabled = isConnected && plainInput.isNotEmpty(),
-                    onCheckedChange = { checked ->
-                        if (checked) {
-                            val ms = intervalMsText.toLongOrNull() ?: 1000L
-                            controller.startPeriodicSend(ms) {
-                                if (plainAsHex) controller.sendHex(plainInput) else controller.sendText(plainInput)
-                            }
-                        } else {
-                            controller.stopPeriodicSend()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("循环间隔 (ms)", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedTextField(
+                            value = intervalMsText,
+                            onValueChange = { intervalMsText = it.filter { ch -> ch.isDigit() } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(96.dp),
+                        )
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                            Switch(
+                                checked = periodicSending,
+                                enabled = isConnected && plainInput.isNotEmpty(),
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        val ms = intervalMsText.toLongOrNull() ?: 1000L
+                                        controller.startPeriodicSend(ms) {
+                                            if (plainAsHex) controller.sendHex(plainInput) else controller.sendText(plainInput)
+                                        }
+                                    } else {
+                                        controller.stopPeriodicSend()
+                                    }
+                                },
+                            )
                         }
-                    },
-                )
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    }
+                }
+
+                HorizontalDivider()
+
+                Text("自定义二进制帧", style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
                         value = frameHeaderHex,
@@ -447,7 +528,7 @@ fun TerminalScreen(appContainer: AppContainer) {
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
@@ -497,45 +578,41 @@ fun TerminalScreen(appContainer: AppContainer) {
                         onFailure = { "格式错误: ${it.message}" },
                     )
                 }
-                Text(
-                    text = preview,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small)
-                        .padding(6.dp),
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(onClick = { showSaveQuickCmdDialog = true }) {
+                    OutlinedButton(
+                        onClick = { showSaveQuickCmdDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
                         Text("存为快捷指令")
                     }
                     Button(
                         enabled = isConnected,
-                        onClick = { controller.sendBinaryFrame(currentFrameSpec) },
+                        onClick = {
+                            controller.sendBinaryFrame(currentFrameSpec)
+                            showAdvancedSendSheet = false
+                        },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("发送自定义帧")
+                        Text("发送帧")
                     }
                 }
             }
         }
-    }
-
-    if (showConfigDialog) {
-        SerialConfigDialog(
-            initialConfig = serialConfig,
-            profiles = appContainer.builtInTerminalProfiles,
-            onApplyProfile = { controller.applyProfile(it) },
-            onConfirm = { updated ->
-                controller.updateSerialConfig(updated)
-                showConfigDialog = false
-            },
-            onDismiss = { showConfigDialog = false },
-        )
     }
 
     if (showSaveQuickCmdDialog) {

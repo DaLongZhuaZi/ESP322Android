@@ -8,15 +8,21 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.receive
 import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondFile
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.head
+import io.ktor.server.routing.options
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
@@ -33,6 +39,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.net.URI
 import java.util.Base64
 
 /**
@@ -44,10 +54,28 @@ class BridgeServer(
     private val blobStore: BlobStore? = null,
     private val leaseManager: DeviceLeaseManager = DeviceLeaseManager(),
     private val hardwareDelegate: BridgeHardwareDelegate? = null,
+    private val nodeId: String = "",
+    private val nodeName: String = "",
+    private val cliBinaryProvider: (() -> File?)? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+    }
+
+    private val mcpJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+
+    private val mcpHandler by lazy {
+        McpBridgeHandler(
+            hardwareDelegate = hardwareDelegate,
+            blobStore = blobStore,
+            leaseManager = leaseManager,
+            json = mcpJson,
+        )
     }
 
     private var server: EmbeddedServer<*, *>? = null
@@ -56,7 +84,20 @@ class BridgeServer(
 
     fun start() {
         if (server != null) return
-        val instance = embeddedServer(CIO, host = config.host, port = config.port) {
+        val instance = embeddedServer(
+            CIO,
+            configure = {
+                connector {
+                    host = config.host
+                    port = config.port
+                }
+                reuseAddress = true
+                connectionIdleTimeoutSeconds = 15
+                connectionGroupSize = 2
+                workerGroupSize = 4
+                callGroupSize = 8
+            },
+        ) {
             install(ContentNegotiation) {
                 json(json)
             }
@@ -64,7 +105,14 @@ class BridgeServer(
 
             routing {
                 get("/v1/health") {
-                    call.respond(HealthResponse(status = "ok", apiVersion = "v1"))
+                    call.respond(
+                        HealthResponse(
+                            status = "ok",
+                            apiVersion = "v1",
+                            nodeId = nodeId,
+                            nodeName = nodeName,
+                        ),
+                    )
                 }
 
                 post("/v1/pair/exchange") {
@@ -210,7 +258,11 @@ class BridgeServer(
                 }
 
                 webSocket("/v1/jobs/{jobId}/events") {
-                    val auth = authenticateWs(call.request.headers[HttpHeaders.Authorization], BridgePermissionScope.MONITOR_ONLY)
+                    val auth = authenticateWs(
+                        call.request.headers[HttpHeaders.Authorization],
+                        BridgePermissionScope.MONITOR_ONLY,
+                        call.request.headers[CHANNEL_HEADER].orEmpty(),
+                    )
                     if (auth == null) {
                         close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "UNAUTHORIZED"))
                         return@webSocket
@@ -231,7 +283,11 @@ class BridgeServer(
                 }
 
                 webSocket("/v1/devices/{id}/serial") {
-                    val client = authenticateWs(call.request.headers[HttpHeaders.Authorization], BridgePermissionScope.MONITOR_ONLY)
+                    val client = authenticateWs(
+                        call.request.headers[HttpHeaders.Authorization],
+                        BridgePermissionScope.MONITOR_ONLY,
+                        call.request.headers[CHANNEL_HEADER].orEmpty(),
+                    )
                     if (client == null) {
                         close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "UNAUTHORIZED"))
                         return@webSocket
@@ -333,6 +389,148 @@ class BridgeServer(
                         call.respond(res)
                     }
                 }
+
+                options("/mcp") {
+                    val origin = call.request.headers[HttpHeaders.Origin]
+                    if (!isAllowedMcpOrigin(origin)) {
+                        return@options call.respondError(
+                            HttpStatusCode.Forbidden,
+                            "FORBIDDEN_ORIGIN",
+                            "拒绝不受信任的 Origin 来源访问 /mcp",
+                        )
+                    }
+                    applyMcpCorsHeaders(call, origin)
+                    call.respondBytes(ByteArray(0), status = HttpStatusCode.NoContent)
+                }
+
+                get("/mcp") {
+                    call.response.header(HttpHeaders.Allow, "POST, DELETE, OPTIONS")
+                    call.respondError(
+                        HttpStatusCode.MethodNotAllowed,
+                        "METHOD_NOT_ALLOWED",
+                        "MCP Streamable HTTP 端点请使用 POST 或 DELETE /mcp",
+                    )
+                }
+
+                post("/mcp") {
+                    val origin = call.request.headers[HttpHeaders.Origin]
+                    if (!isAllowedMcpOrigin(origin)) {
+                        return@post call.respondError(
+                            HttpStatusCode.Forbidden,
+                            "FORBIDDEN_ORIGIN",
+                            "拒绝不受信任的 Origin 来源访问 /mcp",
+                        )
+                    }
+                    applyMcpCorsHeaders(call, origin)
+
+                    val client = authenticateOrRespond(
+                        call = call,
+                        requiredScope = BridgePermissionScope.MONITOR_ONLY,
+                        defaultChannel = "mcp-local",
+                    ) ?: return@post
+
+                    val body = runCatching { call.receiveText() }.getOrElse {
+                        return@post call.respondError(HttpStatusCode.BadRequest, "BAD_REQUEST", "读取 MCP 请求体失败")
+                    }
+                    val incomingSessionId = call.request.headers[MCP_SESSION_HEADER]
+                    val outcome = mcpHandler.handleRequest(body, client, incomingSessionId)
+                    outcome.sessionId?.takeIf { it.isNotBlank() }?.let { sid ->
+                        call.response.header(MCP_SESSION_HEADER, sid)
+                    }
+                    val replyJson = outcome.responseJson
+                    if (replyJson == null) {
+                        // 显式 Content-Length: 0 避免 HTTP/1.1 Keep-Alive 复用挂起
+                        call.respondBytes(ByteArray(0), status = HttpStatusCode.Accepted)
+                    } else {
+                        call.respondText(replyJson, ContentType.Application.Json, HttpStatusCode.OK)
+                    }
+                }
+
+                delete("/mcp") {
+                    val origin = call.request.headers[HttpHeaders.Origin]
+                    if (!isAllowedMcpOrigin(origin)) {
+                        return@delete call.respondError(
+                            HttpStatusCode.Forbidden,
+                            "FORBIDDEN_ORIGIN",
+                            "拒绝不受信任的 Origin 来源访问 /mcp",
+                        )
+                    }
+                    applyMcpCorsHeaders(call, origin)
+
+                    val client = authenticateOrRespond(
+                        call = call,
+                        requiredScope = BridgePermissionScope.MONITOR_ONLY,
+                        defaultChannel = "mcp-local",
+                    ) ?: return@delete
+
+                    val incomingSessionId = call.request.headers[MCP_SESSION_HEADER]
+                    val (cancelled, released) = mcpHandler.terminateSession(incomingSessionId, client.clientId)
+                    val respText = mcpJson.encodeToString(
+                        buildJsonObject {
+                            put("closed", true)
+                            put("cancelledRequests", cancelled)
+                            put("releasedLeases", released)
+                        },
+                    )
+                    call.respondText(respText, ContentType.Application.Json, HttpStatusCode.OK)
+                }
+
+                get("/v1/cli/binary") {
+                    authenticateOrRespond(
+                        call = call,
+                        requiredScope = BridgePermissionScope.MONITOR_ONLY,
+                        defaultChannel = "cli-local",
+                    ) ?: return@get
+                    val binFile = cliBinaryProvider?.invoke()?.takeIf { it.isFile }
+                        ?: return@get call.respondError(
+                            HttpStatusCode.NotFound,
+                            "CLI_BINARY_MISSING",
+                            "当前 APK 未打包 linux/arm64 espbridge 二进制文件",
+                        )
+                    call.response.header(
+                        HttpHeaders.ContentDisposition,
+                        "attachment; filename=\"espbridge\"",
+                    )
+                    call.respondFile(binFile)
+                }
+
+                get("/v1/cli/install.sh") {
+                    val client = authenticateOrRespond(
+                        call = call,
+                        requiredScope = BridgePermissionScope.MONITOR_ONLY,
+                        defaultChannel = "cli-local",
+                    ) ?: return@get
+                    val safeToken = client.token.replace("'", "")
+                    val baseUrl = "http://127.0.0.1:${config.port}"
+                    val script = """
+                        #!/usr/bin/env sh
+                        set -eu
+                        BASE_URL='$baseUrl'
+                        TOKEN='$safeToken'
+                        if [ -n "${'$'}{PREFIX:-}" ] && [ -d "${'$'}PREFIX/bin" ]; then
+                          BIN_DIR="${'$'}PREFIX/bin"
+                        else
+                          BIN_DIR="${'$'}HOME/.local/bin"
+                        fi
+                        mkdir -p "${'$'}BIN_DIR"
+                        TMP_BIN="${'$'}BIN_DIR/.espbridge.tmp.$$"
+                        echo ">>> 从本机 EspBridge 离线下载 espbridge (arm64)..."
+                        curl -fsSL -H "Authorization: Bearer ${'$'}TOKEN" "${'$'}BASE_URL/v1/cli/binary" -o "${'$'}TMP_BIN"
+                        chmod +x "${'$'}TMP_BIN"
+                        mv -f "${'$'}TMP_BIN" "${'$'}BIN_DIR/espbridge"
+                        echo ">>> 正在绑定本机 EspBridge 节点..."
+                        "${'$'}BIN_DIR/espbridge" pair-local --token "${'$'}TOKEN" --url "${'$'}BASE_URL"
+                        echo ">>> 安装完成！示例:"
+                        echo "    espbridge devices"
+                        echo "    espbridge info"
+                        echo "    espbridge serial-bridge --pty ~/ttyESP0 --rfc2217 127.0.0.1:4000"
+                    """.trimIndent() + "\n"
+                    call.respondText(
+                        text = script,
+                        contentType = ContentType("text", "x-shellscript").withParameter("charset", "utf-8"),
+                        status = HttpStatusCode.OK,
+                    )
+                }
             }
         }
         instance.start(wait = false)
@@ -341,6 +539,7 @@ class BridgeServer(
     }
 
     fun stop() {
+        mcpHandler.cancelAll()
         server?.stop(gracePeriodMillis = 300, timeoutMillis = 1000)
         server = null
         _isRunning.value = false
@@ -349,12 +548,14 @@ class BridgeServer(
     private suspend fun authenticateOrRespond(
         call: ApplicationCall,
         requiredScope: BridgePermissionScope,
+        defaultChannel: String = "",
     ): StoredPairedClient? {
         val auth = authManager ?: run {
             call.respondError(HttpStatusCode.ServiceUnavailable, "INTERNAL_ERROR", "鉴权器未初始化")
             return null
         }
-        return when (val res = auth.authenticate(call.request.headers[HttpHeaders.Authorization], requiredScope)) {
+        val channel = call.request.headers[CHANNEL_HEADER]?.takeIf { it.isNotBlank() } ?: defaultChannel
+        return when (val res = auth.authenticate(call.request.headers[HttpHeaders.Authorization], requiredScope, channel)) {
             is AuthResult.Authorized -> res.client
             is AuthResult.Unauthorized -> {
                 call.respondError(HttpStatusCode.Unauthorized, "UNAUTHORIZED", res.reason)
@@ -367,12 +568,45 @@ class BridgeServer(
         }
     }
 
-    private fun authenticateWs(authHeader: String?, requiredScope: BridgePermissionScope): StoredPairedClient? {
+    private fun isAllowedMcpOrigin(origin: String?): Boolean {
+        if (origin.isNullOrBlank()) return true
+        val host = runCatching { URI(origin).host?.lowercase() }.getOrNull() ?: return false
+        return host == "127.0.0.1" ||
+            host == "localhost" ||
+            host == "::1" ||
+            host == "[::1]" ||
+            host.endsWith(".ts.net") ||
+            host.endsWith(".trycloudflare.com")
+    }
+
+    private fun applyMcpCorsHeaders(call: ApplicationCall, origin: String?) {
+        if (!origin.isNullOrBlank()) {
+            call.response.header(HttpHeaders.AccessControlAllowOrigin, origin)
+            call.response.header(HttpHeaders.Vary, HttpHeaders.Origin)
+        }
+        call.response.header("Access-Control-Allow-Methods", "POST, DELETE, OPTIONS")
+        call.response.header("Access-Control-Expose-Headers", MCP_SESSION_HEADER)
+        call.response.header(
+            "Access-Control-Allow-Headers",
+            "Content-Type, Authorization, Accept, $MCP_SESSION_HEADER, $CHANNEL_HEADER",
+        )
+    }
+
+    private fun authenticateWs(
+        authHeader: String?,
+        requiredScope: BridgePermissionScope,
+        channel: String = "",
+    ): StoredPairedClient? {
         val auth = authManager ?: return null
-        return when (val res = auth.authenticate(authHeader, requiredScope)) {
+        return when (val res = auth.authenticate(authHeader, requiredScope, channel)) {
             is AuthResult.Authorized -> res.client
             else -> null
         }
+    }
+
+    companion object {
+        const val CHANNEL_HEADER = "X-EspBridge-Channel"
+        const val MCP_SESSION_HEADER = "Mcp-Session-Id"
     }
 
     private suspend fun checkDeviceAndLease(call: ApplicationCall, clientId: String): Int? {

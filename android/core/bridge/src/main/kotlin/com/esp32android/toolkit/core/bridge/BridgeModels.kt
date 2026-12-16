@@ -9,6 +9,8 @@ data class HealthResponse(
     val status: String,
     val apiVersion: String,
     val service: String = "espbridge-android",
+    val nodeId: String = "",
+    val nodeName: String = "",
 )
 
 @Serializable
@@ -67,6 +69,15 @@ data class PairedClientDto(
     val scope: String,
     val createdAtMs: Long,
     val lastSeenMs: Long,
+    val lastChannel: String = "",
+)
+
+@Serializable
+data class ActiveClientAccess(
+    val clientId: String,
+    val clientName: String,
+    val channel: String,
+    val atMs: Long,
 )
 
 @Serializable

@@ -6,6 +6,7 @@ import com.esp32android.toolkit.core.usb.UsbDeviceManager
 import com.esp32android.toolkit.core.usb.UsbSessionManager
 import com.esp32android.toolkit.data.SettingsRepository
 import com.esp32android.toolkit.ui.bridge.BridgeController
+import com.esp32android.toolkit.ui.connect.UsbAutoConnectCoordinator
 import com.esp32android.toolkit.ui.flasher.FlasherController
 import com.esp32android.toolkit.ui.terminal.TerminalController
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +24,7 @@ class AppContainer(context: Context) {
     val settingsRepository: SettingsRepository = SettingsRepository(appContext)
     val usbDeviceManager: UsbDeviceManager = UsbDeviceManager(appContext).apply { start() }
     val usbSessionManager: UsbSessionManager = UsbSessionManager(usbDeviceManager, appScope)
+    val usbAutoConnectCoordinator: UsbAutoConnectCoordinator = UsbAutoConnectCoordinator()
 
     val terminalController: TerminalController = TerminalController(
         usbSessionManager = usbSessionManager,

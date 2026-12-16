@@ -3,6 +3,7 @@ package transport
 import (
 	"bytes"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"strings"
 )
@@ -54,4 +55,22 @@ func SetupADBForward(serial string, remotePort int) (string, error) {
 	}
 	localPort := strings.TrimSpace(string(bytes.TrimSpace(out)))
 	return fmt.Sprintf("http://127.0.0.1:%s", localPort), nil
+}
+
+// RemoveADBForward 清理不再使用的本地 ADB forward 端口映射，防止探测失败后遗留转发端口。
+func RemoveADBForward(serial string, baseURL string) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return
+	}
+	port := u.Port()
+	if port == "" {
+		return
+	}
+	args := make([]string, 0, 5)
+	if strings.TrimSpace(serial) != "" {
+		args = append(args, "-s", serial)
+	}
+	args = append(args, "forward", "--remove", "tcp:"+port)
+	_ = exec.Command("adb", args...).Run()
 }

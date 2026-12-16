@@ -5,18 +5,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,22 +33,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.esp32android.toolkit.Esp32Application
 import com.esp32android.toolkit.core.usb.UsbSessionMode
 import com.esp32android.toolkit.di.AppContainer
+import com.esp32android.toolkit.ui.bridge.PrimaryModeKind
+import com.esp32android.toolkit.ui.bridge.TunnelChannelId
+import com.esp32android.toolkit.ui.bridge.evaluateChannelSummaries
+import com.esp32android.toolkit.ui.bridge.resolvePrimaryConnectionMode
+import com.esp32android.toolkit.ui.components.StatusDot
+import com.esp32android.toolkit.ui.components.rememberAppSemanticColors
 import com.esp32android.toolkit.ui.i18n.LocalAppStrings
 import com.esp32android.toolkit.ui.i18n.resolveAppStrings
 import com.esp32android.toolkit.ui.navigation.AppDestination
 import com.esp32android.toolkit.ui.screens.BridgeTunnelScreen
 import com.esp32android.toolkit.ui.screens.ConnectScreen
+import com.esp32android.toolkit.ui.screens.DocsScreen
 import com.esp32android.toolkit.ui.screens.FlasherScreen
 import com.esp32android.toolkit.ui.screens.SettingsScreen
 import com.esp32android.toolkit.ui.screens.TerminalScreen
@@ -117,20 +124,49 @@ private fun ToolkitApp(appContainer: AppContainer) {
         }
     }
 
+    val openDocs: (String) -> Unit = { section ->
+        navController.navigate("docs?section=$section") {
+            launchSingleTop = true
+        }
+    }
+
     val usbConnected = usbState.connectedDevice != null && usbState.mode != UsbSessionMode.DISCONNECTED
+    val semanticColors = rememberAppSemanticColors()
+    val bridgeMode = remember(bridgeState) {
+        resolvePrimaryConnectionMode(
+            bridgeState,
+            evaluateChannelSummaries(bridgeState, appContainer.bridgeController.bridgeConfig.port),
+        )
+    }
+    val (bridgeDotColor, bridgeLabel) = when (bridgeMode.kind) {
+        PrimaryModeKind.REMOTE_ACTIVE -> {
+            val chName = when (bridgeMode.activeRemoteIds.firstOrNull()) {
+                TunnelChannelId.TAILNET -> "Tailnet"
+                TunnelChannelId.CLOUDFLARED -> "Cloudflare"
+                TunnelChannelId.REVERSE_SSH -> "SSH"
+                else -> "远程"
+            }
+            semanticColors.ok to "$chName 就绪"
+        }
+        PrimaryModeKind.REMOTE_STARTING -> semanticColors.warn to "隧道连接中"
+        PrimaryModeKind.LOCAL_ONLY -> semanticColors.ok to "本地就绪"
+        PrimaryModeKind.STOPPED -> semanticColors.neutral to strings.bannerBridgeOffline
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             GlobalStatusBanner(
-                usbConnected = usbConnected,
+                usbDotColor = if (usbConnected) semanticColors.ok else semanticColors.neutral,
+                usbActive = usbConnected,
                 usbLabel = if (usbConnected) {
                     usbState.connectedDevice?.productName?.takeIf { it.isNotBlank() } ?: strings.bannerUsbConnected
                 } else {
                     strings.bannerUsbDisconnected
                 },
-                bridgeOnline = bridgeState.serverRunning,
-                bridgeLabel = if (bridgeState.serverRunning) strings.bannerBridgeOnline else strings.bannerBridgeOffline,
+                bridgeDotColor = bridgeDotColor,
+                bridgeActive = bridgeMode.kind != PrimaryModeKind.STOPPED,
+                bridgeLabel = bridgeLabel,
                 onClickUsb = { navigateTo(AppDestination.CONNECT) },
                 onClickBridge = { navigateTo(AppDestination.TUNNEL) },
             )
@@ -171,11 +207,32 @@ private fun ToolkitApp(appContainer: AppContainer) {
                 TerminalScreen(appContainer = appContainer)
             }
             composable(AppDestination.TUNNEL.route) {
-                BridgeTunnelScreen(appContainer = appContainer)
+                BridgeTunnelScreen(
+                    appContainer = appContainer,
+                    onOpenDocs = openDocs,
+                )
             }
             composable(AppDestination.SETTINGS.route) {
                 SettingsScreen(
                     appContainer = appContainer,
+                    onNotify = showMessage,
+                    onOpenDocs = openDocs,
+                )
+            }
+            composable(
+                route = "docs?section={section}",
+                arguments = listOf(
+                    navArgument("section") {
+                        type = NavType.StringType
+                        defaultValue = "skill"
+                    },
+                ),
+            ) { entry ->
+                val section = entry.arguments?.getString("section") ?: "skill"
+                DocsScreen(
+                    initialSection = section,
+                    appContainer = appContainer,
+                    onBack = { navController.popBackStack() },
                     onNotify = showMessage,
                 )
             }
@@ -185,15 +242,17 @@ private fun ToolkitApp(appContainer: AppContainer) {
 
 @Composable
 private fun GlobalStatusBanner(
-    usbConnected: Boolean,
+    usbDotColor: Color,
+    usbActive: Boolean,
     usbLabel: String,
-    bridgeOnline: Boolean,
+    bridgeDotColor: Color,
+    bridgeActive: Boolean,
     bridgeLabel: String,
     onClickUsb: () -> Unit,
     onClickBridge: () -> Unit,
 ) {
     Surface(
-        tonalElevation = 2.dp,
+        tonalElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .statusBarsPadding(),
@@ -202,18 +261,20 @@ private fun GlobalStatusBanner(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusPill(
-                    active = usbConnected,
+                    dotColor = usbDotColor,
+                    active = usbActive,
                     text = usbLabel,
                     onClick = onClickUsb,
                     modifier = Modifier.weight(1f),
                 )
                 StatusPill(
-                    active = bridgeOnline,
+                    dotColor = bridgeDotColor,
+                    active = bridgeActive,
                     text = bridgeLabel,
                     onClick = onClickBridge,
                     modifier = Modifier.weight(1f),
@@ -227,6 +288,7 @@ private fun GlobalStatusBanner(
 
 @Composable
 private fun StatusPill(
+    dotColor: Color,
     active: Boolean,
     text: String,
     onClick: () -> Unit,
@@ -234,24 +296,31 @@ private fun StatusPill(
     alignEnd: Boolean = false,
 ) {
     Row(
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
+        modifier = modifier,
         horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (active) 0.85f else 0.5f),
             modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(if (active) Color(0xFF2E7D32) else MaterialTheme.colorScheme.outline),
-        )
-        Text(
-            text = " $text",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onClick),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusDot(color = dotColor, size = 8.dp)
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

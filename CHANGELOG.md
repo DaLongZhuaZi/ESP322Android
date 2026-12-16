@@ -4,6 +4,27 @@
 
 ---
 
+## [0.4.0-alpha] - 2026-12-16
+
+### 新增与完善（Added）
+- **Android 原生内置 MCP 与抗挂死会话治理**：
+  - Android 端内置 `/mcp` Streamable HTTP（Model Context Protocol，模型上下文协议）服务，暴露 **10 个硬件工具**、**3 个资源**与 **2 个 Prompts**，支持本机持久 Token 鉴权。
+  - 隧道页新增「本机 MCP」双分页抽屉：**本地 Agent** 分页直接生成带鉴权与调用指引的提示词，**Termux** 分页展示 `espbridge` 离线安装与参数用法。
+  - 加固 MCP 会话生命周期：支持签发 `Mcp-Session-Id`、`DELETE /mcp` 主动取消在途硬件操作并立即释放租约、`202` 响应显式返回 `Content-Length: 0`、全量硬件调用超时护栏与 Ktor CIO 空闲连接自动回收，防止异常断连后端口挂死。
+- **Termux / Linux 离线 CLI 分发与通用串口桥**：
+  - APK 内置静态编译的 `arm64-v8a` 版 `libespbridge.so`，通过 `/v1/cli/binary` 与 `/v1/cli/install.sh` 支持 Termux 及同机 Linux 容器完全离线一键安装 `espbridge`。
+  - 新增 `local` 本机回环通道与 `pair-local` 免手工配对流程。
+  - 新增跨平台 `espbridge serial-bridge`（RFC 2217 网络串口 + Linux/Termux 无 Root PTY 虚拟串口），配备 Bubble Tea 全屏交互控制台（实时串口收发日志与退出提示）及全 CLI 中英双语 `i18n`。
+- **全页面极简 UI/UX 重构与自动化联动**：
+  - 重构隧道、连接、刷写、终端与设置页信息架构，状态标识更直观；已配置过的隧道重新打开编辑面板时正确回显历史配置。
+  - 连接页在检测到 USB 设备后自动连接（多设备时弹窗询问）；刷写页在设备就绪后自动探测芯片；App 启动后自动恢复上次成功的隧道（首次启动默认开启本地隧道）。
+  - 完成 Tailnet / Cloudflare 免配置与反向 SSH 联调修复，支持本地/远程通道自动切换与手机端联动。
+- **内置离线文档与 Skills 阅读器及滑动性能优化**：
+  - 新增「文档与 Skills」页面（`Agent Skill`、`本机 MCP`、`Termux`、`API 规范` 4 分区），支持一键代入本机 Token、原文/排版视图切换与代码片段复制。
+  - 重构 `DocsScreen` 渲染管线（隔离无关状态订阅、后台异步预构建 `AnnotatedString`、按行虚拟化长表格、移除列表内逐项 `SelectionContainer`），真机实测滑动 `Janky frames` 从 `6.74%` 降至 `0.10%`（99th 帧耗时 `109ms -> 17ms`）。
+
+---
+
 ## [0.3.0-alpha] - 2026-12-14
 
 ### 新增与完善（Added）

@@ -14,7 +14,7 @@
    * 覆盖 `ESP32`、`ESP32-S2`、`ESP32-S3`、`ESP32-C3`、`ESP32-C6`、`ESP32-H2`，兼容外置串口桥（CP210x / CH34x / CH9102 / FT232）与乐鑫原生 USB-Serial/JTAG。
    * 内置 `esp-flasher-stub` JSON 资产，支持 Zlib 压缩传输、Secure Download Mode 自动降级、ROM `--no-stub` 超 `4 MB` 偏移自动扩容、ESP-IDF `flasher_args.json` 导入及 Bootloader 镜像头修补。
    * 设备维护能力：安全熔丝状态探测、`0x8000` 分区表解析、二次确认单分区擦除与任意区间 Flash 转储。
-   * Android 端原生支持中英文即时切换、深浅色外观切换、顶部全局状态栏、配对二维码展示、脱敏系统诊断报告与版本更新检查。
+   * Android 端原生支持中英文即时切换、深浅色外观切换、顶部全局状态栏、插线自动检测连接与自动探测芯片、开机自动续启上次隧道、配对二维码展示、脱敏系统诊断报告、版本更新检查，以及内置「文档与 Agent Skills」离线阅读/一键复制中心。
 2. **全软件设置兼容的专业串口终端**
    * 支持 `74880` ~ `2000000` 波特率、数据位/停止位/校验位/流控（RTS-CTS / DTR-DSR / XON-XOFF）、DTR/RTS 实时控制、ANSI/VT100 渲染、5000 行环形缓冲。
    * 内置自定义 HEX 二进制帧构建器（帧头 + Payload + `CRC16-Modbus` / `CRC8` / `XOR` / `SUM8` + 帧尾）、快捷指令与定时发送。
@@ -22,14 +22,16 @@
    * 单文件零 CGO 二进制，全面支持 Windows (`amd64`)、Linux (`amd64`/`arm64`)、macOS (`amd64`/`arm64`)。
    * **交互式 TUI 工作台（`espbridge tui`）**：节点管理、双向实时着色串口、固件刷写台（带二次确认）与分区维护四大面板，支持鼠标点选/滚轮与 `L` 键中英文热切换。
    * **全链路运维工具**：`espbridge doctor` 一键全检排障、`espbridge update` 基于 `SHA256SUMS.txt` 验签自更新、`espbridge completion` 生成 Shell 自动补全、`espbridge lang` 持久化切换 `zh-CN` / `en-US`。
-4. **原生 AI Agent 生态（MCP 14 工具 + 一键接入 7 大 Agent）**
-   * 内置 **MCP（模型上下文协议）服务端**，同时支持 `stdio` 与 `--http`（Streamable HTTP，含本地 `Origin`/`Host` 防 DNS Rebinding 校验与可选 Bearer 鉴权）：
+4. **双端 AI Agent 与 Android 本机生态（MCP + Termux 离线 CLI + 串口桥）**
+   * **桌面端 MCP 服务端（14 工具）**：同时支持 `stdio` 与 `--http`（Streamable HTTP，含本地 `Origin`/`Host` 防 DNS Rebinding 校验与可选 Bearer 鉴权）：
      - **14 个带行为注解（`ToolAnnotations`）的工具**：`list_nodes`、`discover_nodes`、`node_status`、`list_devices`、`probe_chip`、`read_partitions`、`read_serial_until`、`dump_flash`、`send_serial_frame`、`reset_device`、`flash_bins`、`flash_idf_build`、`erase_flash`（全片擦除强制二次确认标志），以及闭环神器 **`flash_and_monitor`**。
      - **3 个 Resources**：`espbridge://nodes`（Token 脱敏）、`espbridge://devices`、`espbridge://device/partitions`。
      - **3 个 Prompts**：`flash-and-debug`、`diagnose-boot-crash`、`backup-partition`。
+   * **Android 原生内置 `/mcp`（10 工具）**：同机 DSH Go、Termux、proot Linux 容器与远程 HTTP Agent 可免 Root 直接接入 `http://127.0.0.1:48321/mcp`（或远程隧道 `/mcp`）；`flash_blobs` 支持 `regions[].dataBase64` 直传刷写，`dump_flash` 内联返回 Base64，彻底绕开 Android 跨应用存储路径限制。
+   * **Android 离线原生 CLI 分发与串口桥**：APK 内嵌静态 `linux/arm64` `espbridge`（`/v1/cli/binary` & `/v1/cli/install.sh`），支持 Termux 一条命令离线部署并绑定 `local` 本机通道；内置 `espbridge serial-bridge` 可同时暴露 RFC 2217 TCP 服务与无 Root `/dev/ptmx` PTY 虚拟串口（支持 `esptool.py` / `idf.py` / `picocom`）。
    * **一键注册到主流 Agent**：`espbridge agent install <antigravity|claude-code|cursor|codex|gemini-cli|vscode|windsurf|all>` 自动写入配置（带 `.bak` 备份）与跨 Agent 通用 `SKILL.md`；支持 `espbridge agent export --format <mcp-json|openai-tools|anthropic-tools|skill>`。
-5. **免装独立 App 的 5 大直连与加密隧道**
-   * **ADB 端口转发**、**LAN TLS 1.3 + mDNS**（SHA-256 指纹 Pinning）、**内置 Tailnet / Headscale (`tsnet`)**、**内置 Cloudflare Tunnel (`cloudflared`)** 与 **内置反向 SSH 隧道**。
+5. **免装独立 App 的 6 大直连与加密隧道**
+   * **本机回环 `local`**、**ADB 端口转发**、**LAN TLS 1.3 + mDNS**（SHA-256 指纹 Pinning）、**内置 Tailnet / Headscale (`tsnet`)**、**内置 Cloudflare Tunnel (`cloudflared`)** 与 **内置反向 SSH 隧道**，并在客户端与手机端自动优先本地/故障切换远程。
 
 ---
 
@@ -155,7 +157,19 @@ espbridge mcp --http 127.0.0.1:48329
 }
 ```
 
-### 4. 更新与语言切换
+### 4. Android 本机 Termux / 虚拟串口桥（`local` / `serial-bridge`）
+```bash
+# Termux 内从本机网关离线安装原生 arm64 espbridge 并自动完成 pair-local 绑定
+curl -fsSL -H "Authorization: Bearer <TOKEN>" http://127.0.0.1:48321/v1/cli/install.sh | sh
+
+# 免配置文件环境变量直连本机网关
+ESPBRIDGE_TOKEN=<TOKEN> espbridge --via local info --json
+
+# 暴露无 Root PTY 虚拟串口与 RFC 2217 服务给 esptool.py / idf.py / picocom
+espbridge serial-bridge --pty ~/ttyESP0 --rfc2217 127.0.0.1:4000
+```
+
+### 5. 更新与语言切换
 ```bash
 espbridge lang en-US          # 切换并保存显示语言 (zh-CN / en-US)
 espbridge update --check      # 检查最新版本并验证 SHA-256

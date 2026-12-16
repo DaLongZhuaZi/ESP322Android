@@ -10,7 +10,7 @@ import (
 	"github.com/DaLongZhuaZi/ESP322Android/cli/internal/config"
 )
 
-const ServerVersion = "0.3.0-alpha"
+const ServerVersion = "0.4.0-alpha"
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`

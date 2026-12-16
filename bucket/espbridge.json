@@ -1,11 +1,11 @@
 {
-  "version": "0.3.0-alpha",
+  "version": "0.4.0-alpha",
   "description": "通过 Android USB-C 转接节点远程监控、分区维护与刷写 ESP32 的跨平台 CLI / TUI 与 MCP 工具",
   "homepage": "https://github.com/DaLongZhuaZi/ESP322Android",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/DaLongZhuaZi/ESP322Android/releases/download/v0.3.0-alpha/espbridge-windows-amd64.exe",
+      "url": "https://github.com/DaLongZhuaZi/ESP322Android/releases/download/v0.4.0-alpha/espbridge-windows-amd64.exe",
       "bin": [
         [
           "espbridge-windows-amd64.exe",

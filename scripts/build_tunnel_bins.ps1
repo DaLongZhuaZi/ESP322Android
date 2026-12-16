@@ -6,12 +6,33 @@ New-Item -ItemType Directory -Force -Path $jniDir | Out-Null
 
 Write-Output "=== 编译 tunneld (linux/arm64) ==="
 Push-Location (Join-Path $root "tunnel-go")
-$env:GOOS = "linux"
-$env:GOARCH = "arm64"
-$env:CGO_ENABLED = "0"
-go build -trimpath -ldflags="-s -w" -o (Join-Path $jniDir "libtunneld.so") ./cmd/tunneld
-Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
-Pop-Location
+$goTmp = Join-Path $root ".tmp-go-build"
+New-Item -ItemType Directory -Force -Path $goTmp | Out-Null
+try {
+    $env:GOTMPDIR = $goTmp
+    $env:GOOS = "linux"
+    $env:GOARCH = "arm64"
+    $env:CGO_ENABLED = "0"
+    go build -trimpath -ldflags="-s -w" -o (Join-Path $jniDir "libtunneld.so") ./cmd/tunneld
+    if ($LASTEXITCODE -ne 0) { throw "编译 libtunneld.so 失败" }
+} finally {
+    Remove-Item Env:GOTMPDIR, Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $goTmp -ErrorAction SilentlyContinue
+    Pop-Location
+}
+
+Write-Output "=== 编译 espbridge CLI (linux/arm64) 供离线分发 ==="
+Push-Location (Join-Path $root "cli")
+try {
+    $env:GOOS = "linux"
+    $env:GOARCH = "arm64"
+    $env:CGO_ENABLED = "0"
+    go build -trimpath -ldflags="-s -w" -o (Join-Path $jniDir "libespbridge.so") ./cmd/espbridge
+    if ($LASTEXITCODE -ne 0) { throw "编译 libespbridge.so 失败" }
+} finally {
+    Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
+    Pop-Location
+}
 
 $cfTarget = Join-Path $jniDir "libcloudflared.so"
 $cfBuildDir = Join-Path $env:TEMP "cloudflared-android-build"

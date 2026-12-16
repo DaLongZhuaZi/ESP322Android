@@ -37,9 +37,9 @@ func newDoctorCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			cfgPath, _ := config.ConfigPath()
 			cfg, cfgErr := config.Load()
 			if cfgErr != nil {
-				add("config", "fail", cfgErr.Error(), "检查 config.json JSON 语法或 ESPBRIDGE_CONFIG 路径")
+				add("config", "fail", cfgErr.Error(), i18n.T("cli.doctor.hint.config_parse"))
 			} else if len(cfg.Nodes) == 0 {
-				add("config", "warn", fmt.Sprintf("%s (0 nodes)", cfgPath), "请执行 `espbridge pair <uri>` 配对手机节点")
+				add("config", "warn", fmt.Sprintf("%s (0 nodes)", cfgPath), i18n.T("cli.doctor.hint.config_pair"))
 			} else {
 				add("config", "ok", fmt.Sprintf("%s (%d nodes, default=%s)", cfgPath, len(cfg.Nodes), cfg.DefaultNode), "")
 			}
@@ -47,9 +47,9 @@ func newDoctorCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			// 2. 本地 ADB 检测
 			adbDevs, adbErr := transport.DiscoverADB()
 			if adbErr != nil {
-				add("adb", "warn", adbErr.Error(), "若仅用局域网 LAN / Cloudflared 可忽略；否则请安装并配置 adb 到 PATH")
+				add("adb", "warn", adbErr.Error(), i18n.T("cli.doctor.hint.adb_install"))
 			} else if len(adbDevs) == 0 {
-				add("adb", "warn", "0 online adb devices", "如需走 ADB 通道，请连接 USB 或执行 `adb connect <ip:port>`")
+				add("adb", "warn", "0 online adb devices", i18n.T("cli.doctor.hint.adb_connect"))
 			} else {
 				add("adb", "ok", fmt.Sprintf("%d adb device(s) ready", len(adbDevs)), "")
 			}
@@ -57,9 +57,9 @@ func newDoctorCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			// 3. LAN mDNS 检测
 			lanSvcs, lanErr := transport.DiscoverLAN(900 * time.Millisecond)
 			if lanErr != nil {
-				add("mdns", "warn", lanErr.Error(), "检查电脑与手机是否在同一局域网且开放 UDP 5353")
+				add("mdns", "warn", lanErr.Error(), i18n.T("cli.doctor.hint.mdns_net"))
 			} else if len(lanSvcs) == 0 {
-				add("mdns", "warn", "no _espbridge._tcp discovered", "请确认手机端已启动「转接网关」并启用 LAN TLS 1.3")
+				add("mdns", "warn", "no _espbridge._tcp discovered", i18n.T("cli.doctor.hint.mdns_enable"))
 			} else {
 				add("mdns", "ok", fmt.Sprintf("found %s -> %s", lanSvcs[0].Instance, lanSvcs[0].Endpoint), "")
 			}
@@ -69,21 +69,21 @@ func newDoctorCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			defer cancel()
 			cli, prof, ep, connErr := opts.connect(ctx)
 			if connErr != nil {
-				add("node_connection", "fail", connErr.Error(), "请尝试指定 `--via adb` / `--via lan` 或重新配对")
+				add("node_connection", "fail", connErr.Error(), i18n.T("cli.doctor.hint.node_via"))
 			} else {
 				if info, err := cli.NodeInfo(ctx); err != nil {
-					add("node_connection", "fail", err.Error(), "检查手机端转接网关开关、Token 是否被吊销或证书指纹是否变更")
+					add("node_connection", "fail", err.Error(), i18n.T("cli.doctor.hint.node_auth"))
 				} else {
 					add("node_connection", "ok", fmt.Sprintf("%s via %s (battery %d%%, usbHost=%v)", info.NodeName, ep.Channel, info.BatteryPercent, info.USBHostSupported), "")
 				}
 				if devs, err := cli.ListDevices(ctx); err != nil {
 					add("usb_devices", "warn", err.Error(), "")
 				} else if len(devs) == 0 {
-					add("usb_devices", "warn", "no ESP32 USB serial connected on "+prof.Name, "检查 C2C 数据线或手机端 OTG 开关")
+					add("usb_devices", "warn", "no ESP32 USB serial connected on "+prof.Name, i18n.T("cli.doctor.hint.usb_cable"))
 				} else {
 					d := devs[0]
 					if !d.HasPermission {
-						add("usb_devices", "warn", fmt.Sprintf("id=%d %s:%s permission=false", d.DeviceID, d.VendorIDHex, d.ProductIDHex), "请在手机屏幕上手动点击允许 USB 权限弹窗")
+						add("usb_devices", "warn", fmt.Sprintf("id=%d %s:%s permission=false", d.DeviceID, d.VendorIDHex, d.ProductIDHex), i18n.T("cli.doctor.hint.usb_perm"))
 					} else {
 						add("usb_devices", "ok", fmt.Sprintf("id=%d %s:%s connected=%v permission=true", d.DeviceID, d.VendorIDHex, d.ProductIDHex, d.IsConnected), "")
 					}
@@ -99,7 +99,7 @@ func newDoctorCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 					}
 				}
 				if len(regTargets) == 0 {
-					add("agent_integrations", "warn", "none registered yet", "运行 `espbridge agent install antigravity` 或 `all` 一键接入")
+					add("agent_integrations", "warn", "none registered yet", i18n.T("cli.doctor.hint.agent_install"))
 				} else {
 					add("agent_integrations", "ok", "registered: "+strings.Join(regTargets, ", "), "")
 				}
@@ -150,7 +150,7 @@ func newUpdateCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 
 			info, err := updater.CheckLatest(ctx, nil, Version, apiURL)
 			if err != nil {
-				return renderErr(opts, out, exitcode.New(exitcode.NodeUnreachable, err.Error(), "可设置 --api-url 或检查访问 GitHub Releases 网络连通性"))
+				return renderErr(opts, out, exitcode.New(exitcode.NodeUnreachable, err.Error(), i18n.T("cli.update.hint.network")))
 			}
 
 			w := opts.writer(out)

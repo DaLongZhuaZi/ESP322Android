@@ -18,6 +18,7 @@ import com.esp32android.toolkit.core.usb.ResetExecutor
 import com.esp32android.toolkit.core.usb.ResetStrategy
 import com.esp32android.toolkit.core.usb.ResetTimings
 import com.esp32android.toolkit.core.usb.UsbSessionManager
+import com.esp32android.toolkit.core.usb.UsbSessionMode
 import com.esp32android.toolkit.data.SettingsRepository
 import com.esp32android.toolkit.service.BridgeDaemonService
 import kotlinx.coroutines.CancellationException
@@ -92,6 +93,31 @@ class FlasherController(
     val uiState: StateFlow<FlasherUiState> = _uiState.asStateFlow()
 
     private var activeJob: Job? = null
+    private var lastAutoProbedDeviceId: Int? = null
+
+    init {
+        scope.launch {
+            usbSessionManager.state.collect { conn ->
+                if (conn.connectedDevice == null || conn.mode == UsbSessionMode.DISCONNECTED) {
+                    lastAutoProbedDeviceId = null
+                    _uiState.value = _uiState.value.copy(
+                        lastProbeResult = null,
+                        partitions = emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun autoProbeIfNeeded() {
+        val conn = usbSessionManager.state.value
+        val dev = conn.connectedDevice ?: return
+        if (conn.mode != UsbSessionMode.TERMINAL_ACTIVE) return
+        if (_uiState.value.isBusy || _uiState.value.lastProbeResult != null) return
+        if (lastAutoProbedDeviceId == dev.deviceId) return
+        lastAutoProbedDeviceId = dev.deviceId
+        probeChip()
+    }
 
     fun switchMode(mode: FlashUiMode) {
         _uiState.value = _uiState.value.copy(mode = mode, errorMessage = null)

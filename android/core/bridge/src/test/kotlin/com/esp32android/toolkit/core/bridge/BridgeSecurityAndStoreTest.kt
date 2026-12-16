@@ -3,6 +3,7 @@ package com.esp32android.toolkit.core.bridge
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -100,5 +101,88 @@ class BridgeSecurityAndStoreTest {
 
         assertTrue(mgr.release(1, "agent-b"))
         assertTrue(mgr.ensureCanOperate(1, "agent-a"))
+    }
+
+    @Test
+    fun `auth manager tracks client lastChannel and lastAccess across transports`() {
+        val auth = BridgeAuthManager(nodeId = "node-test-channel")
+        val session = auth.createPairingSession(
+            nodeName = "TestPhone",
+            endpoints = listOf("adb=http://127.0.0.1:48321"),
+            certSha256 = "",
+        )
+        val exchange = auth.exchangePairCode(
+            PairExchangeRequest(
+                pairCode = session.pairCode,
+                clientName = "win-workstation",
+                requestedScope = BridgePermissionScope.FULL_CONTROL.cliValue,
+            ),
+        ).getOrThrow()
+
+        val header = "Bearer ${exchange.token}"
+        assertTrue(auth.authenticate(header, BridgePermissionScope.MONITOR_ONLY, "tailnet") is AuthResult.Authorized)
+        assertEquals("tailnet", auth.clients.value.single().lastChannel)
+        assertEquals("tailnet", auth.lastAccess.value?.channel)
+        assertEquals("win-workstation", auth.lastAccess.value?.clientName)
+
+        // 空通道头不会清空已记忆通道
+        assertTrue(auth.authenticate(header, BridgePermissionScope.MONITOR_ONLY, "") is AuthResult.Authorized)
+        assertEquals("tailnet", auth.clients.value.single().lastChannel)
+
+        // 切换为 LAN 后自动规范化并刷新最近接入记录
+        assertTrue(auth.authenticate(header, BridgePermissionScope.FULL_CONTROL, " LAN ") is AuthResult.Authorized)
+        assertEquals("lan", auth.clients.value.single().lastChannel)
+        assertEquals("lan", auth.lastAccess.value?.channel)
+
+        // 吊销后清理最近接入显示
+        auth.revokeClient(exchange.clientId)
+        assertNull(auth.lastAccess.value)
+    }
+
+    @Test
+    fun `auth manager manages idempotent local MCP token rotation and channel tracking`() {
+        var persistedCount = 0
+        val auth = BridgeAuthManager(
+            nodeId = "node-mcp",
+            onClientsChanged = { persistedCount = it.size },
+        )
+        assertNull(auth.findLocalMcpClient())
+
+        val first = auth.getOrCreateLocalMcpClient()
+        assertEquals(BridgeAuthManager.LOCAL_MCP_CLIENT_ID, first.clientId)
+        assertTrue(first.token.startsWith("esp_tok_"))
+        assertEquals(1, persistedCount)
+
+        // 幂等获取不重复新增或更换 Token
+        val second = auth.getOrCreateLocalMcpClient()
+        assertEquals(first.token, second.token)
+        assertEquals(1, auth.clients.value.size)
+
+        // 使用 mcp-local / local / cli-local 通道鉴权会刷新 lastAccess 并保留规范名称
+        assertTrue(
+            auth.authenticate("Bearer ${first.token}", BridgePermissionScope.FULL_CONTROL, "mcp-local") is AuthResult.Authorized,
+        )
+        assertEquals("mcp-local", auth.lastAccess.value?.channel)
+        assertEquals(BridgeAuthManager.LOCAL_MCP_CLIENT_NAME, auth.lastAccess.value?.clientName)
+
+        assertTrue(
+            auth.authenticate("Bearer ${first.token}", BridgePermissionScope.FULL_CONTROL, "local") is AuthResult.Authorized,
+        )
+        assertEquals("local", auth.lastAccess.value?.channel)
+
+        assertTrue(
+            auth.authenticate("Bearer ${first.token}", BridgePermissionScope.MONITOR_ONLY, "cli-local") is AuthResult.Authorized,
+        )
+        assertEquals("cli-local", auth.lastAccess.value?.channel)
+
+        // 轮换 Token 后旧令牌立即失效，新令牌生效
+        val rotated = auth.rotateLocalMcpToken()
+        assertFalse(rotated.token == first.token)
+        assertTrue(
+            auth.authenticate("Bearer ${first.token}", BridgePermissionScope.MONITOR_ONLY, "mcp-local") is AuthResult.Unauthorized,
+        )
+        assertTrue(
+            auth.authenticate("Bearer ${rotated.token}", BridgePermissionScope.FULL_CONTROL, "mcp-local") is AuthResult.Authorized,
+        )
     }
 }

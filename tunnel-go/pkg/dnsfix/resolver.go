@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"tailscale.com/net/dnscache"
 )
 
 var (
@@ -44,9 +46,10 @@ func GetServers() []string {
 	return out
 }
 
-// InstallDefaultResolver 将 Go 全局默认解析器替换为 PreferGo 模式并轮询配置的上游 DNS。
+// InstallDefaultResolver 将 Go 全局默认解析器替换为 PreferGo 模式并轮询配置的上游 DNS，
+// 同时同步覆盖 Tailscale dnscache 的 Forward 解析器，彻底绕过 Android 缺失 /etc/resolv.conf 的限制。
 func InstallDefaultResolver() {
-	net.DefaultResolver = &net.Resolver{
+	r := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			list := GetServers()
@@ -65,6 +68,8 @@ func InstallDefaultResolver() {
 			return dialer.DialContext(ctx, network, "1.1.1.1:53")
 		},
 	}
+	net.DefaultResolver = r
+	dnscache.Get().Forward = r
 }
 
 // StartLocalUDPForwarder 在环回地址开启轻量 UDP DNS 转发器，供子进程（如 cloudflared）使用。

@@ -53,6 +53,11 @@ foreach ($t in $targets) {
 Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
 Pop-Location
 
+# 同步 linux/arm64 CLI 二进制到 Android jniLibs 以供离线 /v1/cli/binary 分发
+$jniDir = Join-Path $root "android\app\src\main\jniLibs\arm64-v8a"
+New-Item -ItemType Directory -Force -Path $jniDir | Out-Null
+Copy-Item -Force (Join-Path $distDir "espbridge-linux-arm64") (Join-Path $jniDir "libespbridge.so")
+
 # 3. 编译 Android Debug APK
 Write-Output ">>> 编译 Android Debug APK..."
 Push-Location (Join-Path $root "android")

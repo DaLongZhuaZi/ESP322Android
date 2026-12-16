@@ -24,7 +24,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const Version = "0.3.0-alpha"
+const Version = "0.4.0-alpha"
 
 type GlobalOptions struct {
 	JSON    bool
@@ -52,25 +52,10 @@ func (o *GlobalOptions) writer(out io.Writer) *output.Writer {
 }
 
 func (o *GlobalOptions) connect(ctx context.Context) (*client.Client, config.NodeProfile, transport.ResolvedEndpoint, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, err
-	}
-	prof, err := cfg.ResolveNode(o.Node)
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, exitcode.New(exitcode.NodeUnreachable, err.Error(), "")
-	}
-	ep, err := transport.ResolveEndpoint(prof, o.Via)
-	if err != nil {
-		return nil, config.NodeProfile{}, transport.ResolvedEndpoint{}, exitcode.New(exitcode.NodeUnreachable, err.Error(), "")
-	}
-	// 仅对 LAN 局域网自签名 TLS 强制校验叶子证书指纹；cloudflared 走可信边缘 CA，tailnet/adb/ssh 走隧道内直连
-	pin := ""
-	if ep.Channel == "lan" {
-		pin = prof.CertSHA256
-	}
-	cli := client.New(ep.BaseURL, prof.Token, pin, o.Timeout)
-	return cli, prof, ep, nil
+	return transport.ConnectAndSync(ctx, nil, o.Node, transport.ConnectOptions{
+		Via:            o.Via,
+		RequestTimeout: o.Timeout,
+	})
 }
 
 func (o *GlobalOptions) resolveDeviceID(ctx context.Context, cli *client.Client) (int, error) {
@@ -160,6 +145,7 @@ func NewRootCmdWithArgs(out io.Writer, errOut io.Writer, rawArgs []string) *cobr
 		newVersionCmd(opts, out),
 		newDiscoverCmd(opts, out),
 		newPairCmd(opts, out),
+		newPairLocalCmd(opts, out),
 		newNodesCmd(opts, out),
 		newDevicesCmd(opts, out),
 		newInfoCmd(opts, out),
@@ -170,6 +156,7 @@ func NewRootCmdWithArgs(out io.Writer, errOut io.Writer, rawArgs []string) *cobr
 		newResetCmd(opts, out),
 		newMonitorCmd(opts, out),
 		newSendCmd(opts, out),
+		newSerialBridgeCmd(opts, out),
 		newMcpCmd(opts),
 		newLangCmd(opts, out),
 		newAgentCmd(opts, out),
@@ -342,12 +329,13 @@ func newPairCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 				key = exchanged.NodeID
 			}
 			cfg.Nodes[key] = config.NodeProfile{
-				NodeID:     exchanged.NodeID,
-				Name:       key,
-				Token:      exchanged.Token,
-				Scope:      exchanged.Scope,
-				CertSHA256: certSha,
-				Endpoints:  epMap,
+				NodeID:       exchanged.NodeID,
+				Name:         key,
+				Token:        exchanged.Token,
+				Scope:        exchanged.Scope,
+				CertSHA256:   certSha,
+				LastSyncedAt: time.Now().UnixMilli(),
+				Endpoints:    epMap,
 			}
 			if cfg.DefaultNode == "" {
 				cfg.DefaultNode = key
@@ -446,6 +434,7 @@ func newNodesCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			},
 		},
 		newNodesSetEndpointCmd(opts, out),
+		newNodesSyncCmd(opts, out),
 	)
 	return nodesCmd
 }
@@ -488,6 +477,40 @@ func newNodesSetEndpointCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&viaChannel, "via", "", i18n.T("cli.nodes.set_endpoint.flag.via"))
 	cmd.Flags().StringVar(&endpointURL, "url", "", i18n.T("cli.nodes.set_endpoint.flag.url"))
 	return cmd
+}
+
+func newNodesSyncCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
+	return &cobra.Command{
+		Use:   "sync [nodeName]",
+		Short: "Sync latest node endpoints from Android bridge",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target := opts.Node
+			if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+				target = strings.TrimSpace(args[0])
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
+			defer cancel()
+			_, prof, ep, err := transport.ConnectAndSync(ctx, nil, target, transport.ConnectOptions{
+				Via:            opts.Via,
+				RequestTimeout: opts.Timeout,
+				ForceSync:      true,
+			})
+			if err != nil {
+				return renderErr(opts, out, err)
+			}
+			if opts.JSON || opts.NDJSON {
+				return opts.writer(out).PrintJSON(map[string]any{
+					"synced":  true,
+					"channel": ep.Channel,
+					"baseUrl": ep.BaseURL,
+					"node":    prof,
+				})
+			}
+			opts.writer(out).PrintLine(i18n.T("cli.nodes.synced", ep.Channel, prof.Name, len(prof.Endpoints)))
+			return nil
+		},
+	}
 }
 
 func parseTaggedEndpoints(endpointsRaw []string, explicitOverride string) (map[string]string, []string) {
@@ -588,6 +611,93 @@ func newTuiCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newPairLocalCmd(opts *GlobalOptions, out io.Writer) *cobra.Command {
+	var token string
+	var baseURL string
+	var alias string
+	var setDefault bool
+
+	cmd := &cobra.Command{
+		Use:   "pair-local",
+		Short: i18n.T("cli.pair_local.short"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tok := strings.TrimSpace(token)
+			if tok == "" {
+				tok = strings.TrimSpace(os.Getenv("ESPBRIDGE_TOKEN"))
+			}
+			if tok == "" {
+				return renderErr(opts, out, exitcode.New(exitcode.InvalidArgs, i18n.T("cli.pair_local.err.no_token"), ""))
+			}
+			targetURL := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+			if targetURL == "" {
+				targetURL = "http://127.0.0.1:48321"
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), opts.Timeout)
+			defer cancel()
+			cli := client.New(targetURL, tok, "", opts.Timeout).WithChannel("local")
+			info, err := cli.NodeInfo(ctx)
+			if err != nil {
+				return renderErr(opts, out, err)
+			}
+
+			cfg, err := config.Load()
+			if err != nil {
+				return renderErr(opts, out, err)
+			}
+			key := strings.TrimSpace(alias)
+			if key == "" {
+				key = strings.TrimSpace(info.NodeName)
+			}
+			if key == "" {
+				key = "local"
+			}
+			epMap := map[string]string{
+				"local": targetURL,
+			}
+			for _, ch := range []string{"lan", "tailnet", "cloudflared", "ssh"} {
+				if ep := strings.TrimSpace(info.ActiveEndpoints[ch]); ep != "" {
+					epMap[ch] = ep
+				}
+			}
+
+			cfg.Nodes[key] = config.NodeProfile{
+				NodeID:       info.NodeID,
+				Name:         key,
+				Token:        tok,
+				Scope:        "full-control",
+				LastChannel:  "local",
+				LastSyncedAt: time.Now().UnixMilli(),
+				Endpoints:    epMap,
+			}
+			if setDefault || cfg.DefaultNode == "" {
+				cfg.DefaultNode = key
+			}
+			if err := config.Save(cfg); err != nil {
+				return renderErr(opts, out, err)
+			}
+
+			w := opts.writer(out)
+			if opts.JSON || opts.NDJSON {
+				return w.PrintJSON(map[string]any{
+					"paired":  true,
+					"channel": "local",
+					"node":    key,
+					"nodeId":  info.NodeID,
+					"url":     targetURL,
+				})
+			}
+			w.PrintLine(i18n.T("cli.pair_local.done", key, info.NodeID, targetURL))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&token, "token", "", i18n.T("cli.pair_local.flag.token"))
+	cmd.Flags().StringVar(&baseURL, "url", "http://127.0.0.1:48321", i18n.T("cli.pair_local.flag.url"))
+	cmd.Flags().StringVar(&alias, "alias", "", i18n.T("cli.pair_local.flag.alias"))
+	cmd.Flags().BoolVar(&setDefault, "default", true, i18n.T("cli.pair_local.flag.default"))
+	return cmd
 }
 
 func Execute() int {

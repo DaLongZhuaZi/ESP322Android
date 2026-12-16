@@ -15,8 +15,8 @@ android {
         applicationId = "com.esp32android.toolkit"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-alpha"
+        versionCode = 4
+        versionName = "0.4.0-alpha"
 
         ndk {
             // 默认主攻 arm64-v8a，控制内嵌隧道二进制后的 APK 体积

@@ -2,33 +2,42 @@ package com.esp32android.toolkit.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.esp32android.toolkit.core.protocol.chip.PartitionEntry
@@ -47,14 +59,19 @@ import com.esp32android.toolkit.core.protocol.engine.FlashMode
 import com.esp32android.toolkit.core.protocol.engine.FlasherPhase
 import com.esp32android.toolkit.core.usb.UsbSessionMode
 import com.esp32android.toolkit.di.AppContainer
-import com.esp32android.toolkit.ui.i18n.LocalAppStrings
+import com.esp32android.toolkit.ui.components.CompactBadge
+import com.esp32android.toolkit.ui.components.CompactNoticeBar
+import com.esp32android.toolkit.ui.components.CompactSectionHeader
+import com.esp32android.toolkit.ui.components.StatusDot
+import com.esp32android.toolkit.ui.components.rememberAppSemanticColors
 import com.esp32android.toolkit.ui.flasher.FlashFileItem
 import com.esp32android.toolkit.ui.flasher.FlashUiMode
+import com.esp32android.toolkit.ui.i18n.LocalAppStrings
 
 private val FLASH_BAUDS = listOf(115200, 460800, 921600, 1500000)
 private val FLASH_SIZES = listOf("detect", "keep", "2MB", "4MB", "8MB", "16MB")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FlasherScreen(
     appContainer: AppContainer,
@@ -64,10 +81,12 @@ fun FlasherScreen(
     val controller = appContainer.flasherController
     val uiState by controller.uiState.collectAsStateWithLifecycle()
     val connState by appContainer.usbSessionManager.state.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val semanticColors = rememberAppSemanticColors()
 
     var activeTab by remember { mutableIntStateOf(0) }
     var pickingItemId by remember { mutableStateOf<String?>(null) }
-    var showAdvancedOptions by remember { mutableStateOf(false) }
+    var showParamsSheet by remember { mutableStateOf(false) }
     var pendingErasePartition by remember { mutableStateOf<PartitionEntry?>(null) }
 
     var dumpOffsetHex by remember { mutableStateOf("0x9000") }
@@ -100,162 +119,133 @@ fun FlasherScreen(
     }
 
     val isUsbConnected = connState.connectedDevice != null && connState.mode != UsbSessionMode.DISCONNECTED
-    val strings = LocalAppStrings.current
+
+    LaunchedEffect(isUsbConnected, connState.connectedDevice?.deviceId, connState.mode) {
+        if (isUsbConnected && connState.mode == UsbSessionMode.TERMINAL_ACTIVE) {
+            controller.autoProbeIfNeeded()
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(text = strings.flasherTitle, style = MaterialTheme.typography.headlineSmall)
+        // 1. 标题与紧凑 2 选 1 视图切换
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = strings.flasherTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            CompactSegmentedSwitch(
+                leftLabel = "刷写",
+                rightLabel = "维护",
+                selectedIndex = activeTab,
+                onSelect = { activeTab = it },
+            )
+        }
 
-        // 连接摘要卡
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        // 2. 顶部芯片 Hero 状态卡
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isUsbConnected) {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+            ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!isUsbConnected) {
-                    Text(strings.flasherNeedConnect, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = "请先前往「连接」页授权并打开串口后，再进行芯片探测或刷写。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(onClick = onOpenConnect) {
-                        Text(strings.flasherGoConnect)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        StatusDot(color = semanticColors.neutral, size = 11.dp)
+                        Text(
+                            text = strings.flasherNeedConnect,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenConnect,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(strings.flasherGoConnect, maxLines = 1)
                     }
                 } else {
                     val dev = connState.connectedDevice!!
-                    val chipText = uiState.lastProbeResult?.let {
-                        "${it.chip.chipName.uppercase()} (${it.chip.architecture})"
-                    } ?: "未探测（点击右侧识别）"
+                    val headline = uiState.lastProbeResult?.let {
+                        "${it.chip.chipName.uppercase()} · ${it.chip.architecture}"
+                    } ?: (dev.productName ?: dev.driverName)
+                    val subline = uiState.lastProbeResult?.let {
+                        "${dev.vendorIdHex}:${dev.productIdHex} · 已识别芯片"
+                    } ?: "${dev.vendorIdHex}:${dev.productIdHex} · 点击右侧探测"
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        StatusDot(color = semanticColors.ok, size = 11.dp)
+                        Column {
                             Text(
-                                text = dev.productName ?: dev.driverName,
-                                style = MaterialTheme.typography.titleSmall,
+                                text = headline,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "目标芯片: $chipText",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = subline,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        OutlinedButton(
-                            enabled = !uiState.isBusy,
-                            onClick = { controller.probeChip() },
-                        ) {
-                            Text("探测芯片")
-                        }
+                    }
+                    OutlinedButton(
+                        enabled = !uiState.isBusy,
+                        onClick = { controller.probeChip() },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text("探测", maxLines = 1)
                     }
                 }
             }
         }
 
+        // 3. 按需通知与进度条
         uiState.errorMessage?.let { err ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = "错误：$err",
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
-            }
+            CompactNoticeBar(text = err, isError = true)
         }
-
         uiState.statusMessage?.let { msg ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = msg,
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            CompactNoticeBar(text = msg)
         }
 
-        TabRow(selectedTabIndex = activeTab) {
-            Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("固件刷写") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("设备维护") })
-        }
-
-        if (activeTab == 0) {
-            // 模式选择与 ESP-IDF 导入
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                FilterChip(
-                    selected = uiState.mode == FlashUiMode.SINGLE_MERGED,
-                    onClick = { controller.switchMode(FlashUiMode.SINGLE_MERGED) },
-                    label = { Text("单文件 Merged") },
-                )
-                FilterChip(
-                    selected = uiState.mode == FlashUiMode.MULTI_PARTITION,
-                    onClick = { controller.switchMode(FlashUiMode.MULTI_PARTITION) },
-                    label = { Text("多分区配置") },
-                )
-                OutlinedButton(
-                    enabled = !uiState.isBusy,
-                    onClick = { flasherArgsLauncher.launch(arrayOf("application/json", "*/*")) },
-                ) {
-                    Text("导入 flasher_args.json")
-                }
-            }
-
-            uiState.importedManifestHint?.let { hint ->
-                Text(
-                    text = hint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            // 文件列表
-            val itemsToShow = if (uiState.mode == FlashUiMode.SINGLE_MERGED) {
-                listOf(uiState.singleItem)
-            } else {
-                uiState.partitionItems
-            }
-
-            itemsToShow.forEach { item ->
-                FlashItemCard(
-                    item = item,
-                    canEditLabelAndDelete = uiState.mode == FlashUiMode.MULTI_PARTITION,
-                    isBusy = uiState.isBusy,
-                    onOffsetChange = { controller.updatePartitionOffset(item.id, it) },
-                    onLabelChange = { controller.updatePartitionLabel(item.id, it) },
-                    onPickFile = {
-                        pickingItemId = item.id
-                        binFileLauncher.launch(arrayOf("application/octet-stream", "*/*"))
-                    },
-                    onRemove = { controller.removePartitionRow(item.id) },
-                )
-            }
-
-            if (uiState.mode == FlashUiMode.MULTI_PARTITION) {
-                OutlinedButton(
-                    enabled = !uiState.isBusy,
-                    onClick = { controller.addPartitionRow() },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("+ 添加分区文件行")
-                }
-            }
-
-            // 烧录参数设置区
+        val p = uiState.progress
+        if (uiState.isBusy || p.phase != FlasherPhase.IDLE) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -266,142 +256,157 @@ fun FlasherScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "烧录参数 (${uiState.options.baudRate}bps · ${uiState.options.flashMode.cliValue})",
-                            style = MaterialTheme.typography.titleSmall,
+                        CompactBadge(
+                            text = p.phase.name,
+                            containerColor = if (p.phase == FlasherPhase.ERROR) MaterialTheme.colorScheme.errorContainer else semanticColors.okBg,
+                            contentColor = if (p.phase == FlasherPhase.ERROR) MaterialTheme.colorScheme.onErrorContainer else semanticColors.okFg,
+                            dotColor = if (p.phase == FlasherPhase.ERROR) semanticColors.error else semanticColors.ok,
                         )
-                        TextButton(onClick = { showAdvancedOptions = !showAdvancedOptions }) {
-                            Text(if (showAdvancedOptions) "收起" else "展开设置")
-                        }
+                        Text(
+                            text = "${p.progressPercent.toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontFamily = FontFamily.Monospace,
+                        )
                     }
-
-                    Text("传输波特率", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FLASH_BAUDS.forEach { baud ->
-                            FilterChip(
-                                selected = uiState.options.baudRate == baud,
-                                onClick = { controller.updateOptions(uiState.options.copy(baudRate = baud)) },
-                                label = { Text("${baud / 1000}k") },
-                            )
-                        }
+                    LinearProgressIndicator(
+                        progress = { (p.progressPercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val speedStr = if (p.speedKBps > 0.1f) {
+                        val etaStr = p.etaSeconds?.let { " · ETA ${it}s" } ?: ""
+                        "%.1f KB/s%s".format(p.speedKBps, etaStr)
+                    } else {
+                        ""
                     }
+                    Text(
+                        text = listOf(p.message, speedStr).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
 
-                    AnimatedVisibility(visible = showAdvancedOptions) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Flash Mode", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FlashMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = uiState.options.flashMode == mode,
-                                        onClick = { controller.updateOptions(uiState.options.copy(flashMode = mode)) },
-                                        label = { Text(mode.cliValue) },
-                                    )
-                                }
-                            }
-
-                            Text("Flash Freq", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FlashFreq.entries.forEach { freq ->
-                                    FilterChip(
-                                        selected = uiState.options.flashFreq == freq,
-                                        onClick = { controller.updateOptions(uiState.options.copy(flashFreq = freq)) },
-                                        label = { Text(freq.cliValue) },
-                                    )
-                                }
-                            }
-
-                            Text("Flash Size", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FLASH_SIZES.forEach { sz ->
-                                    FilterChip(
-                                        selected = uiState.options.flashSize.equals(sz, ignoreCase = true),
-                                        onClick = { controller.updateOptions(uiState.options.copy(flashSize = sz)) },
-                                        label = { Text(sz) },
-                                    )
-                                }
-                            }
-
-                            Text("烧录前复位 (before)", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                BeforeResetMode.entries.forEach { before ->
-                                    FilterChip(
-                                        selected = uiState.options.beforeReset == before,
-                                        onClick = { controller.updateOptions(uiState.options.copy(beforeReset = before)) },
-                                        label = { Text(before.cliValue) },
-                                    )
-                                }
-                            }
-
-                            Text("烧录后动作 (after)", style = MaterialTheme.typography.labelMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AfterResetMode.entries.forEach { after ->
-                                    FilterChip(
-                                        selected = uiState.options.afterReset == after,
-                                        onClick = { controller.updateOptions(uiState.options.copy(afterReset = after)) },
-                                        label = { Text(after.cliValue) },
-                                    )
-                                }
-                            }
-
-                            OptionSwitchRow("启用 Stub 压缩加速", uiState.options.useStub && uiState.options.compress) { enabled ->
-                                controller.updateOptions(uiState.options.copy(useStub = enabled, compress = enabled))
-                            }
-                            OptionSwitchRow("烧录前全片擦除 (erase-all)", uiState.options.eraseAll) { enabled ->
-                                controller.updateOptions(uiState.options.copy(eraseAll = enabled))
-                            }
-                            OptionSwitchRow("烧录后校验 MD5 完整性", uiState.options.verifyMd5) { enabled ->
-                                controller.updateOptions(uiState.options.copy(verifyMd5 = enabled))
-                            }
-                            OptionSwitchRow("烧录完成后自动跳转串口终端", uiState.autoJumpToTerminal) { enabled ->
-                                controller.setAutoJumpToTerminal(enabled)
-                            }
-                        }
-                    }
+        if (activeTab == 0) {
+            // 4A. 刷写子视图
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = uiState.mode == FlashUiMode.SINGLE_MERGED,
+                        onClick = { controller.switchMode(FlashUiMode.SINGLE_MERGED) },
+                        label = { Text("单文件") },
+                    )
+                    FilterChip(
+                        selected = uiState.mode == FlashUiMode.MULTI_PARTITION,
+                        onClick = { controller.switchMode(FlashUiMode.MULTI_PARTITION) },
+                        label = { Text("多分区") },
+                    )
+                }
+                OutlinedButton(
+                    enabled = !uiState.isBusy,
+                    onClick = { flasherArgsLauncher.launch(arrayOf("application/json", "*/*")) },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text("导入 IDF", maxLines = 1)
                 }
             }
 
-            // 进度状态展示
-            val p = uiState.progress
-            if (uiState.isBusy || p.phase != FlasherPhase.IDLE) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+            uiState.importedManifestHint?.let { hint ->
+                Text(
+                    text = hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (uiState.mode == FlashUiMode.SINGLE_MERGED) {
+                SingleMergedFlashCard(
+                    item = uiState.singleItem,
+                    isBusy = uiState.isBusy,
+                    onOffsetChange = { controller.updatePartitionOffset(uiState.singleItem.id, it) },
+                    onPickFile = {
+                        pickingItemId = uiState.singleItem.id
+                        binFileLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                    },
+                )
+            } else {
+                uiState.partitionItems.forEach { item ->
+                    MultiPartitionItemCard(
+                        item = item,
+                        isBusy = uiState.isBusy,
+                        onOffsetChange = { controller.updatePartitionOffset(item.id, it) },
+                        onLabelChange = { controller.updatePartitionLabel(item.id, it) },
+                        onPickFile = {
+                            pickingItemId = item.id
+                            binFileLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        },
+                        onRemove = { controller.removePartitionRow(item.id) },
+                    )
+                }
+                OutlinedButton(
+                    enabled = !uiState.isBusy,
+                    onClick = { controller.addPartitionRow() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("+ 添加分区")
+                }
+            }
+
+            // 单行参数摘要卡 -> 点击打开抽屉
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { showParamsSheet = true },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("阶段: ${p.phase.name}", style = MaterialTheme.typography.labelLarge)
-                            Text("${p.progressPercent.toInt()}%", style = MaterialTheme.typography.labelLarge)
+                        val opts = uiState.options
+                        ParamSummaryPill("${opts.baudRate / 1000}k")
+                        ParamSummaryPill(opts.flashMode.cliValue.uppercase())
+                        ParamSummaryPill(opts.flashSize)
+                        ParamSummaryPill(if (opts.useStub && opts.compress) "Stub" else "ROM")
+                        if (opts.eraseAll) {
+                            CompactBadge("Erase", semanticColors.warnBg, semanticColors.warnFg)
                         }
-                        LinearProgressIndicator(
-                            progress = { (p.progressPercent / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        val speedStr = if (p.speedKBps > 0.1f) {
-                            val etaStr = p.etaSeconds?.let { " | 预计剩余 ${it}s" } ?: ""
-                            "速率: %.1f KB/s%s".format(p.speedKBps, etaStr)
-                        } else {
-                            ""
+                        if (opts.verifyMd5) {
+                            ParamSummaryPill("MD5")
                         }
-                        Text(
-                            text = listOf(p.message, speedStr).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    }
+                    TextButton(
+                        onClick = { showParamsSheet = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("参数")
                     }
                 }
             }
 
-            // 刷写控制主按钮
             if (uiState.isBusy) {
                 Button(
                     onClick = { controller.cancelActiveJob() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("安全取消当前操作")
+                    Text("安全取消")
                 }
             } else {
                 Button(
@@ -409,71 +414,97 @@ fun FlasherScreen(
                     onClick = { controller.startFlashing(onSuccessJumpTerminal = onOpenTerminal) },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("开始刷写固件")
+                    Text("开始刷写")
                 }
             }
         } else {
-            // 设备维护 Tab
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("芯片安全状态与熔丝信息", style = MaterialTheme.typography.titleSmall)
-                    val probe = uiState.lastProbeResult
-                    val sec = probe?.securityInfo
-                    if (probe == null) {
-                        Text(
-                            text = "尚未探测芯片，请先点击上方「探测芯片」。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else if (sec == null) {
-                        Text(
-                            text = "${probe.chip.chipName.uppercase()} 不支持 GET_SECURITY_INFO 安全查询。",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        Text(
-                            text = "Secure Boot: ${if (sec.secureBootEnabled) "已开启" else "未开启"} | " +
-                                "Secure Download: ${if (sec.secureDownloadEnabled) "已开启" else "未开启"} | " +
-                                "Flash 加密: ${if (sec.flashEncryptionEnabled) "已开启" else "未开启"} | " +
-                                "JTAG: ${if (sec.jtagDisabled) "已禁用" else "可用"}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-
+            // 4B. 维护子视图
+            CompactSectionHeader("芯片安全与熔丝")
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("片内分区表 (0x8000)", style = MaterialTheme.typography.titleSmall)
-                        OutlinedButton(
-                            enabled = isUsbConnected && !uiState.isBusy,
-                            onClick = { controller.readPartitionTable() },
-                        ) {
-                            Text("读取分区表")
-                        }
-                    }
-
-                    if (uiState.partitions.isEmpty()) {
+                    val probe = uiState.lastProbeResult
+                    val sec = probe?.securityInfo
+                    if (probe == null) {
                         Text(
-                            text = "点击「读取分区表」可解析片内 app / nvs / otadata / spiffs 等分区布局，并支持单独擦除指定分区。",
+                            text = "点击上方「探测」获取芯片安全熔丝状态",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (sec == null) {
+                        Text(
+                            text = "${probe.chip.chipName.uppercase()} 不支持安全熔丝查询",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        uiState.partitions.forEach { part ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SecurityPillCell(
+                                title = "Secure Boot",
+                                activeLabel = if (sec.secureBootEnabled) "已开启" else "未开启",
+                                highlighted = sec.secureBootEnabled,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecurityPillCell(
+                                title = "Secure DL",
+                                activeLabel = if (sec.secureDownloadEnabled) "已开启" else "未开启",
+                                highlighted = sec.secureDownloadEnabled,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            SecurityPillCell(
+                                title = "Flash 加密",
+                                activeLabel = if (sec.flashEncryptionEnabled) "已开启" else "未开启",
+                                highlighted = sec.flashEncryptionEnabled,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SecurityPillCell(
+                                title = "JTAG",
+                                activeLabel = if (sec.jtagDisabled) "已禁用" else "可用",
+                                highlighted = sec.jtagDisabled,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            CompactSectionHeader(
+                title = "分区表 (0x8000)",
+                trailing = {
+                    OutlinedButton(
+                        enabled = isUsbConnected && !uiState.isBusy,
+                        onClick = { controller.readPartitionTable() },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    ) {
+                        Text("读取")
+                    }
+                },
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                if (uiState.partitions.isEmpty()) {
+                    Text(
+                        text = "暂无分区表数据",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        uiState.partitions.forEachIndexed { idx, part ->
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -481,35 +512,43 @@ fun FlasherScreen(
                                     Text(
                                         text = "${part.label} (${part.typeName}/${part.subtypeName})",
                                         style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "偏移: 0x%X | 大小: %d KB%s".format(
+                                        text = "0x%X · %d KB%s".format(
                                             part.offset,
                                             part.size / 1024L,
-                                            if (part.encrypted) " | 加密" else "",
+                                            if (part.encrypted) " · 加密" else "",
                                         ),
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 TextButton(
                                     enabled = !uiState.isBusy,
                                     onClick = { pendingErasePartition = part },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 ) {
                                     Text("擦除", color = MaterialTheme.colorScheme.error)
                                 }
+                            }
+                            if (idx < uiState.partitions.lastIndex) {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))
                             }
                         }
                     }
                 }
             }
 
+            CompactSectionHeader("Flash 转储")
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Flash 数据转储 (Dump)", style = MaterialTheme.typography.titleSmall)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -536,8 +575,120 @@ fun FlasherScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("读取 Flash 并保存为 .bin")
+                        Text("导出 .bin")
                     }
+                }
+            }
+        }
+    }
+
+    // 烧录高级参数抽屉
+    if (showParamsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showParamsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "烧录参数设置",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                Text("波特率", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FLASH_BAUDS.forEach { baud ->
+                        FilterChip(
+                            selected = uiState.options.baudRate == baud,
+                            onClick = { controller.updateOptions(uiState.options.copy(baudRate = baud)) },
+                            label = { Text("${baud / 1000}k") },
+                        )
+                    }
+                }
+
+                Text("Flash Mode", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlashMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = uiState.options.flashMode == mode,
+                            onClick = { controller.updateOptions(uiState.options.copy(flashMode = mode)) },
+                            label = { Text(mode.cliValue) },
+                        )
+                    }
+                }
+
+                Text("Flash Freq", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlashFreq.entries.forEach { freq ->
+                        FilterChip(
+                            selected = uiState.options.flashFreq == freq,
+                            onClick = { controller.updateOptions(uiState.options.copy(flashFreq = freq)) },
+                            label = { Text(freq.cliValue) },
+                        )
+                    }
+                }
+
+                Text("Flash Size", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FLASH_SIZES.forEach { sz ->
+                        FilterChip(
+                            selected = uiState.options.flashSize.equals(sz, ignoreCase = true),
+                            onClick = { controller.updateOptions(uiState.options.copy(flashSize = sz)) },
+                            label = { Text(sz) },
+                        )
+                    }
+                }
+
+                Text("烧录前复位 (before)", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BeforeResetMode.entries.forEach { before ->
+                        FilterChip(
+                            selected = uiState.options.beforeReset == before,
+                            onClick = { controller.updateOptions(uiState.options.copy(beforeReset = before)) },
+                            label = { Text(before.cliValue) },
+                        )
+                    }
+                }
+
+                Text("烧录后动作 (after)", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AfterResetMode.entries.forEach { after ->
+                        FilterChip(
+                            selected = uiState.options.afterReset == after,
+                            onClick = { controller.updateOptions(uiState.options.copy(afterReset = after)) },
+                            label = { Text(after.cliValue) },
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                OptionSwitchRow("Stub 压缩加速", uiState.options.useStub && uiState.options.compress) { enabled ->
+                    controller.updateOptions(uiState.options.copy(useStub = enabled, compress = enabled))
+                }
+                OptionSwitchRow("烧录前全片擦除 (erase-all)", uiState.options.eraseAll) { enabled ->
+                    controller.updateOptions(uiState.options.copy(eraseAll = enabled))
+                }
+                OptionSwitchRow("校验 MD5 完整性", uiState.options.verifyMd5) { enabled ->
+                    controller.updateOptions(uiState.options.copy(verifyMd5 = enabled))
+                }
+                OptionSwitchRow("完成后跳转终端", uiState.autoJumpToTerminal) { enabled ->
+                    controller.setAutoJumpToTerminal(enabled)
+                }
+
+                OutlinedButton(
+                    onClick = { showParamsSheet = false },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(strings.actionClose)
                 }
             }
         }
@@ -548,7 +699,7 @@ fun FlasherScreen(
             onDismissRequest = { pendingErasePartition = null },
             title = { Text("确认擦除分区") },
             text = {
-                Text("确定要擦除分区「${target.label}」（偏移 0x%X，大小 %d KB）吗？此操作不可恢复。".format(target.offset, target.size / 1024L))
+                Text("确定擦除「${target.label}」（0x%X，%d KB）？不可恢复。".format(target.offset, target.size / 1024L))
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -568,9 +719,101 @@ fun FlasherScreen(
 }
 
 @Composable
-private fun FlashItemCard(
+private fun CompactSegmentedSwitch(
+    leftLabel: String,
+    rightLabel: String,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(leftLabel, rightLabel).forEachIndexed { idx, label ->
+                val selected = selectedIndex == idx
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelect(idx) },
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleMergedFlashCard(
     item: FlashFileItem,
-    canEditLabelAndDelete: Boolean,
+    isBusy: Boolean,
+    onOffsetChange: (String) -> Unit,
+    onPickFile: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = item.offsetHex,
+                    onValueChange = onOffsetChange,
+                    label = { Text("偏移") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    modifier = Modifier.width(108.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.fileName ?: "未选择固件 (.bin)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    item.md5Hex?.let { md5 ->
+                        Text(
+                            text = "${item.sizeBytes} B · ${md5.take(10)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    enabled = !isBusy,
+                    onClick = onPickFile,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(if (item.data == null) "选文件" else "更换", maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiPartitionItemCard(
+    item: FlashFileItem,
     isBusy: Boolean,
     onOffsetChange: (String) -> Unit,
     onLabelChange: (String) -> Unit,
@@ -589,25 +832,27 @@ private fun FlashItemCard(
                 OutlinedTextField(
                     value = item.offsetHex,
                     onValueChange = onOffsetChange,
-                    label = { Text("偏移地址") },
+                    label = { Text("偏移") },
                     singleLine = true,
                     enabled = !isBusy,
-                    modifier = Modifier.weight(0.45f),
+                    modifier = Modifier.weight(0.42f),
                 )
                 OutlinedTextField(
                     value = item.label,
                     onValueChange = onLabelChange,
-                    label = { Text("分区名称") },
+                    label = { Text("分区") },
                     singleLine = true,
-                    enabled = canEditLabelAndDelete && !isBusy,
-                    modifier = Modifier.weight(0.55f),
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(0.58f),
                 )
             }
             item.expectedHintPath?.let { expected ->
                 Text(
-                    text = "建议对应构建产物: $expected",
+                    text = "产物: $expected",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Row(
@@ -617,27 +862,80 @@ private fun FlashItemCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = item.fileName ?: "未选择 .bin 文件",
+                        text = item.fileName ?: "未选择 .bin",
                         style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     item.md5Hex?.let { md5 ->
                         Text(
-                            text = "${item.sizeBytes} B | MD5: ${md5.take(12)}...",
+                            text = "${item.sizeBytes} B · ${md5.take(10)}",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (canEditLabelAndDelete) {
-                        TextButton(enabled = !isBusy, onClick = onRemove) { Text("移除") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = onRemove,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text("移除")
                     }
-                    OutlinedButton(enabled = !isBusy, onClick = onPickFile) {
-                        Text(if (item.data == null) "选择文件" else "更换")
+                    OutlinedButton(
+                        enabled = !isBusy,
+                        onClick = onPickFile,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    ) {
+                        Text(if (item.data == null) "选文件" else "更换")
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ParamSummaryPill(text: String) {
+    CompactBadge(
+        text = text,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun SecurityPillCell(
+    title: String,
+    activeLabel: String,
+    highlighted: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val semanticColors = rememberAppSemanticColors()
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            CompactBadge(
+                text = activeLabel,
+                containerColor = if (highlighted) semanticColors.warnBg else MaterialTheme.colorScheme.surface,
+                contentColor = if (highlighted) semanticColors.warnFg else MaterialTheme.colorScheme.onSurfaceVariant,
+                dotColor = if (highlighted) semanticColors.warn else semanticColors.ok,
+            )
         }
     }
 }
